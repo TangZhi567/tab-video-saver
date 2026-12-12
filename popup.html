@@ -112,7 +112,10 @@
   <footer>
     <div class="footer-details">
       <span id="download-location">正在读取下载位置…</span>
-      <span id="queue-status" hidden></span>
+      <div class="queue-line">
+        <span id="queue-status" hidden></span>
+        <button type="button" id="open-folder" title="打开最近完成文件所在的文件夹" hidden>打开文件夹 ↗</button>
+      </div>
     </div>
     <button id="open-downloads" class="text-button" type="button" title="查看 Chrome 下载记录">Chrome 下载 ↗</button>
   </footer>

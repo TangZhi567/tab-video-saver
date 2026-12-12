@@ -16,6 +16,7 @@
   let webSignature = "";
   const webSelections = new Map();
   let youtubeActive = false;
+  let folderFeedback = "";
 
   const fingerprint = work => work?.id || work?.variants?.[0]?.urls?.[0] || "";
   const fileKey = file => file.kind + ":" + file.number;
@@ -23,6 +24,7 @@
   const show = (id, on) => { $(id).hidden = !on; };
 
   function notify(message = "", error = false) {
+    if (!message) folderFeedback = "";
     const element = $("feedback");
     element.textContent = message;
     element.dataset.error = String(error);
@@ -485,6 +487,7 @@
         location ? "保存至 " + location : "尚未设置下载文件夹";
       $("queue-status").textContent = parts.join(" · ");
       show("queue-status", parts.length > 0);
+      show("open-folder", queue.completed > 0 && queue.canOpenFolder);
       const mediaErrors = {
         NETWORK_FAILED: "下载连接中断，请刷新视频页后重试。",
         NETWORK_PLAYLIST: "无法读取视频清单，请刷新视频页后重试。",
@@ -512,7 +515,7 @@
         (queue.lastError?.startsWith("FILE_") ? "文件写入失败，请检查目录权限和可用空间。" :
           queue.lastError ? "媒体地址暂时不可用，请打开作品重试。" : "");
       const failure = platform !== "youtube" && queue.failed && $("queue-status").title;
-      const errorText = failure ? "上次下载失败 · " + failure : "";
+      const errorText = folderFeedback || (failure ? "上次下载失败 · " + failure : "");
       if ($("queue-error").textContent !== errorText) $("queue-error").textContent = errorText;
       show("queue-error", Boolean(errorText));
       attention = queue.attention;
@@ -526,6 +529,7 @@
       }
     } catch {
       $("queue-status").textContent = "通过下载记录查看进度";
+      show("open-folder", false);
       show("queue-status", true);
     }
   }
@@ -585,6 +589,23 @@
     button.addEventListener("click", () => chrome.tabs.create({ url: site }));
     $("site-actions").append(button);
   }
+  $("open-folder").addEventListener("click", async () => {
+    $("open-folder").disabled = true;
+    folderFeedback = "";
+    try {
+      const result = await chrome.runtime.sendMessage({ type: "open-completed-folder", platform: page?.platform });
+      if (!result?.opened && !result?.canceled) {
+        folderFeedback = ["HOST_NOT_READY", "INVALID_REQUEST"].includes(result?.error)
+          ? "请运行 native/install-youtube-host.ps1 安装或更新本机组件。"
+          : "无法打开下载文件夹，请检查目录是否已移动及设置中的完整路径。";
+      }
+    } catch {
+      folderFeedback = "无法打开下载文件夹，请重新打开扩展后重试。";
+    } finally {
+      $("open-folder").disabled = false;
+      await updateQueue();
+    }
+  });
   $("open-downloads").addEventListener("click", () => chrome.tabs.create({ url: "chrome://downloads/" }));
 
   refresh(true);

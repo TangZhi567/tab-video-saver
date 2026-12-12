@@ -1,20 +1,31 @@
-const hostName = "com.tab_video_saver.youtube";
+export const hostName = "com.tab_video_saver.youtube";
 let port;
-let state = { active: 0, percent: null, completed: 0, failed: 0 };
+let state;
 
-export const youTubeStatus = () => state;
+export async function youTubeStatus() {
+  if (!state) {
+    const { youtubeCompleted } = await chrome.storage.session.get("youtubeCompleted");
+    state ??= youtubeCompleted || { active: 0, percent: null, completed: 0, failed: 0 };
+  }
+  return state;
+}
 
 export function downloadYouTube(videoId, settings) {
   if (port) return { added: 0, requested: 1 };
   const connection = chrome.runtime.connectNative(hostName);
   port = connection;
   state = { active: 1, percent: null, completed: 0, failed: 0 };
+  void chrome.storage.session.remove("youtubeCompleted");
 
   function finish(result) {
     if (port !== connection) return;
     port = null;
     state = { active: 0, percent: null, completed: result.saved ? 1 : 0, failed: result.error ? 1 : 0,
       lastError: result.error, saved: result.saved };
+    if (result.saved) {
+      state.lastSaved = { name: result.saved, folderPath: result.folderPath || settings.path };
+      void chrome.storage.session.set({ youtubeCompleted: state });
+    }
     connection.disconnect();
   }
 

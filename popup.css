@@ -140,4 +140,7 @@ summary span, .author-top h2 span { padding-left: 4px; color: var(--muted); font
 .feedback[data-error="true"] { color: #a32e49; }
 footer { min-height: 46px; background: #fff; padding: 7px 15px 7px 19px; border-top: 1px solid var(--line); gap: 6px; }
 .footer-details { display: grid; gap: 2px; min-width: 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.queue-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+#open-folder { padding: 2px 0; border: 0; background: transparent; color: var(--accent); font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+#open-folder:hover { color: #362094; }
 .text-button { background: transparent; border: 0; border-radius: 7px; color: var(--accent); font-size: 12px; font-weight: 650; padding: 5px; white-space: nowrap; }

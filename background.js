@@ -2,7 +2,7 @@ import "./media.js";
 import "./folders.js";
 import "./disk.js";
 import { readWebVideos, refreshWebBadges } from "./web-video.js";
-import { downloadYouTube, youTubeStatus } from "./youtube.js";
+import { downloadYouTube, youTubeStatus, hostName } from "./youtube.js";
 
 const media = globalThis.DouyinLocalMedia;
 const folders = globalThis.DouyinFolders;
@@ -63,9 +63,11 @@ function normalise(file, settings, platform) {
   return job;
 }
 
-function settle(queue, job, error = "") {
-  if (!error) queue.completed++;
-  else if (retryable.test(error) && job.attempt + 1 < Math.max(job.urls.length, job.audioUrls?.length || 0)) {
+function settle(queue, job, error = "", saved) {
+  if (!error) {
+    queue.completed++;
+    queue.lastSaved = saved;
+  } else if (retryable.test(error) && job.attempt + 1 < Math.max(job.urls.length, job.audioUrls?.length || 0)) {
     queue.waiting.unshift({ ...job, attempt: job.attempt + 1, launched: undefined, existingId: undefined });
   } else if (error !== "USER_CANCELED") {
     queue.failed++;
@@ -109,7 +111,7 @@ function launchDisk(id, job) {
     const firstConflict = result.conflict && !queue.blocked.some(entry => entry.conflict);
     if (needsAttention) {
       queue.blocked.push({ id, job, conflict: result.conflict, permission: Boolean(result.permission) });
-    } else settle(queue, job, result.error);
+    } else settle(queue, job, result.error, { folderId: job.folderId, name: result.name });
     await save(queue);
     if (needsAttention) await updateAttention(queue);
     if (firstConflict) void showConflictPopup();
@@ -187,7 +189,7 @@ async function pump() {
     for (const [index, result] of outcomes.entries()) {
       const job = batch[index];
       if (result.error) settle(queue, job, result.error);
-      else if (result.existing?.state === "complete") settle(queue, job);
+      else if (result.existing?.state === "complete") settle(queue, job, "", { downloadId: result.id });
       else if (result.existing?.state === "interrupted") settle(queue, job, result.existing.error || "INTERRUPTED");
       else queue.active[result.id] = job;
     }
@@ -212,7 +214,7 @@ async function reconcile() {
     const [item] = items[index];
     if (item?.state === "in_progress") continue;
     delete queue.active[id];
-    settle(queue, job, item?.state === "complete" ? "" : item?.error || "REMOVED");
+    settle(queue, job, item?.state === "complete" ? "" : item?.error || "REMOVED", { downloadId: Number(id) });
     changed = true;
   }
   if (changed) await save(queue);
@@ -257,7 +259,8 @@ chrome.downloads.onChanged.addListener(delta => {
     if (!job) return;
     delete queue.active[delta.id];
     const invalid = invalidDownloads.delete(delta.id);
-    settle(queue, job, invalid ? "SERVER_BAD_CONTENT" : next === "complete" ? "" : delta.error?.current || "INTERRUPTED");
+    settle(queue, job, invalid ? "SERVER_BAD_CONTENT" : next === "complete" ? "" : delta.error?.current || "INTERRUPTED",
+      { downloadId: delta.id });
     await save(queue);
     await pump();
     if (!queue.waiting.length && !Object.keys(queue.active).length) await chrome.alarms.clear(alarm);
@@ -281,6 +284,26 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   }).catch(() => suggest());
   return true;
 });
+
+async function openCompletedFolder(platform) {
+  // Resolve the destination from the completed job, never from a URL or a path supplied by the popup.
+  const saved = platform === "youtube" ? (await youTubeStatus()).lastSaved : (await state()).lastSaved;
+  if (!saved) return { error: "NO_DOWNLOAD" };
+  if (Number.isInteger(saved.downloadId)) {
+    chrome.downloads.show(saved.downloadId);
+    return { opened: true };
+  }
+  const location = saved.folderId && (await folders.savedLocations(await folders.profiles())).get(saved.folderId);
+  if (!location && !saved.folderPath) return { error: "INVALID_FOLDER" };
+  const result = await chrome.runtime.sendNativeMessage(hostName, {
+    action: "open-folder", folderPath: location?.path || saved.folderPath,
+    folderName: location?.name, relativeName: saved.name,
+  }).catch(() => ({ error: "HOST_NOT_READY" }));
+  if (result?.opened && result.folderPath && location?.platforms.length && !location.path) {
+    await folders.setPath(saved.folderId, result.folderPath, location.platforms[0]).catch(() => {});
+  }
+  return result;
+}
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !sender.url) return;
@@ -315,14 +338,19 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   }
   const web = message?.type === "enqueue-web";
   const platform = web ? "web" : media.platformId(message?.platform);
+  if (message?.type === "open-completed-folder") {
+    openCompletedFolder(platform).then(reply, () => reply({ error: "OPEN_FAILED" }));
+    return true;
+  }
   if (message?.type === "status") {
     run(async () => {
       const queue = await state();
       const entry = queue.blocked.find(item => item.conflict) || queue.blocked[0];
       const progress = [...transfers.values()];
       const settings = await folders.settings(platform);
-      const native = platform === "youtube" ? youTubeStatus() : null;
+      const native = platform === "youtube" ? await youTubeStatus() : null;
       return {
+        canOpenFolder: Boolean((native || queue).lastSaved),
         waiting: queue.waiting.length, active: Object.keys(queue.active).length, completed: queue.completed, failed: queue.failed,
         lastError: queue.lastError, folderName: settings.name, folderPath: settings.path, batchQuality: settings.batchQuality,
         blocked: queue.blocked.length,
@@ -383,6 +411,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     const keys = new Set([...queue.waiting, ...Object.values(queue.active), ...queue.blocked.map(entry => entry.job)].map(queueKey));
     if (!keys.size) {
       queue.completed = queue.failed = 0;
+      delete queue.lastSaved;
       queue.lastError = "";
     }
     let added = 0;

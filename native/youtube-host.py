@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -29,6 +30,55 @@ def read_request():
         return {}
     value = json.loads(sys.stdin.buffer.read(size))
     return value if isinstance(value, dict) else {}
+
+
+def choose_folder(name, relative):
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    try:
+        while True:
+            selected = filedialog.askdirectory(parent=root, mustexist=True, title=f"首次打开，请选择下载目录「{name}」")
+            if not selected:
+                return None
+            folder = Path(selected)
+            if folder.name.casefold() == name.casefold() and (folder / relative).is_file():
+                return folder
+            messagebox.showwarning("目录不匹配", f"请选择包含「{relative}」的下载目录「{name}」。", parent=root)
+    finally:
+        root.destroy()
+
+
+def open_folder(request):
+    name = request.get("relativeName")
+    if not isinstance(name, str) or not name or any(c in name for c in "\\:\0"):
+        return {"error": "INVALID_REQUEST"}
+    if any(part.rstrip(" .") == "" for part in name.split("/")):
+        return {"error": "INVALID_REQUEST"}
+    relative = Path(name)
+    path = request.get("folderPath")
+    if path:
+        if not isinstance(path, str):
+            return {"error": "INVALID_FOLDER"}
+        folder = Path(path)
+    else:
+        label = request.get("folderName")
+        if not isinstance(label, str) or not label:
+            return {"error": "INVALID_FOLDER"}
+        folder = choose_folder(label, relative)
+        if not folder:
+            return {"canceled": True}
+    if not folder.is_absolute() or not (folder / relative.parent).is_dir():
+        return {"error": "INVALID_FOLDER"}
+    base = folder.resolve(strict=True)
+    target = (folder / relative.parent).resolve(strict=True)
+    if not target.is_relative_to(base):
+        return {"error": "INVALID_FOLDER"}
+    os.startfile(str(target), "explore")
+    return {"opened": True, "folderPath": str(folder)}
 
 
 def download(request, paths):
@@ -85,7 +135,7 @@ def download(request, paths):
             elif "video unavailable" in line.lower() or "video is unavailable" in line.lower():
                 failure = "VIDEO_UNAVAILABLE"
         if process.wait() == 0 and output and Path(output).is_file():
-            reply(saved=Path(output).name)
+            reply(saved=Path(output).name, folderPath=str(Path(output).absolute().parent))
             return ""
     return failure
 
@@ -94,6 +144,9 @@ def main():
     try:
         request = read_request()
         action = request.get("action")
+        if action == "open-folder":
+            reply(**open_folder(request))
+            return
         if action not in ("ping", "download"):
             reply(error="INVALID_REQUEST")
             return
@@ -107,7 +160,7 @@ def main():
             error = download(request, paths)
             if error:
                 reply(error=error)
-    except (KeyError, OSError, TypeError, ValueError):
+    except (KeyError, OSError, TypeError, ValueError, ImportError):
         reply(error="HOST_FAILED")
 
 
