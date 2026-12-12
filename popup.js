@@ -138,11 +138,23 @@
       meta.className = "web-meta";
       const format = video.format === "video" ? "视频" : video.format.toUpperCase();
       const size = video.size ? (video.size / 1024 / 1024).toLocaleString("zh-CN", { maximumFractionDigits: 1 }) + " MB" : "";
-      meta.textContent = meta.title = [format, video.resolution ? video.resolution + "p" : "", size, video.host].filter(Boolean).join(" · ");
+      const type = video.hls?.kind;
+      const auxiliary = type === "audio" || type === "subtitles";
+      let quality = video.resolution || video.hls?.fps ? media.qualityLabel(video.resolution, video.hls?.fps) : "";
+      if (type === "master") {
+        const variants = video.hls.qualities.join(" / ");
+        quality = ["自适应主清单", variants].filter(Boolean).join(" · ");
+      } else if (auxiliary) {
+        quality = type === "audio" ? "独立音轨" : "字幕轨道";
+      } else if (video.format === "hls" && !quality) {
+        quality = "画质未知";
+      }
+      meta.textContent = meta.title = [format, quality, size, video.host].filter(Boolean).join(" · ");
       const button = document.createElement("button");
       button.type = "button";
       button.className = "outline";
       button.textContent = "下载";
+      button.hidden = auxiliary;
       button.setAttribute("aria-label", "下载 " + video.title);
       button.addEventListener("click", () => submitWebVideo(result, video.url));
       text.append(title, meta);

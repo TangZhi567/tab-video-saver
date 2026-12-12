@@ -296,7 +296,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return true;
   }
   if (message?.type === "read-web") {
-    readWebVideos(message.tabId, message.rescan === true).then(reply, () => reply(null));
+    readWebVideos(message.tabId, message.rescan === true, true).then(reply, () => reply(null));
     return true;
   }
   const web = message?.type === "enqueue-web";

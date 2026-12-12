@@ -1,3 +1,5 @@
+import { describeHls } from "./hls-quality.js";
+
 const media = globalThis.DouyinLocalMedia;
 const cachePrefix = media.webStoragePrefix;
 const videoLimit = 20;
@@ -82,7 +84,7 @@ async function record(tabId, incoming, navigationUrl) {
   });
 }
 
-export async function readWebVideos(tabId, rescan = false) {
+export async function readWebVideos(tabId, rescan = false, includeQuality = false) {
   let tab = await activeWebTab(tabId);
   if (!tab) return null;
   if (rescan) {
@@ -93,9 +95,10 @@ export async function readWebVideos(tabId, rescan = false) {
   const saved = await readSaved(tabId);
   const pageUrl = media.webUrl(tab.url);
   const videos = saved?.pageUrl === pageUrl ? saved.videos : [];
+  const items = includeQuality ? await describeHls(videos) : videos;
   return {
     pageUrl,
-    videos: videos.map(item => ({ ...item, title: displayTitle(item, tab), host: new URL(item.url).hostname })),
+    videos: items.map(item => ({ ...item, title: displayTitle(item, tab), host: new URL(item.url).hostname })),
   };
 }
 

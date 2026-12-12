@@ -1,7 +1,7 @@
 import { Conversion, HLS_FORMATS, Input, Mp4OutputFormat, Output, StreamTarget, UrlSource } from "./vendor/mediabunny-1.66.5.mjs";
 
-async function inspectPlaylist(response, required) {
-  const reader = response.clone().body?.getReader();
+async function inspectPlaylist(response, required, onPlaylist, body = response.clone().body) {
+  const reader = body?.getReader();
   const decoder = new TextDecoder();
   let bytes = 0;
   let text = "";
@@ -15,6 +15,7 @@ async function inspectPlaylist(response, required) {
       if (bytes > 1024 * 1024) return "SOURCE_UNSUPPORTED";
     }
     if (!text.trimStart().startsWith("#EXTM3U")) return required ? "SERVER_BAD_CONTENT" : "";
+    onPlaylist?.(text, response.url);
     const keys = text.matchAll(/^#EXT-X-(?:SESSION-)?KEY\s*:(.*)$/gim);
     for (const [, properties] of keys) {
       if (!/(?:^|,)\s*METHOD=NONE\s*(?:,|$)/i.test(properties)) return "SOURCE_ENCRYPTED";
@@ -27,12 +28,22 @@ async function inspectPlaylist(response, required) {
   }
 }
 
-export async function saveHls(url, writable, { signal, onWrite }) {
+export async function readHlsManifest(url, signal) {
+  const response = await fetch(url, { credentials: "omit", signal });
+  if (!response.ok || !globalThis.DouyinLocalMedia.webUrl(response.url)) {
+    void response.body?.cancel().catch(() => {});
+    return null;
+  }
+  let manifest;
+  const status = await inspectPlaylist(response, true, (text, url) => { manifest = { text, url }; }, response.body);
+  return manifest && { ...manifest, status };
+}
+
+function createHlsInput(url, onReject, maxCacheSize = 8 * 1024 * 1024) {
   const media = globalThis.DouyinLocalMedia;
-  let rejectedSource;
   const source = new UrlSource(url, {
     requestInit: { credentials: "omit" },
-    maxCacheSize: 8 * 1024 * 1024,
+    maxCacheSize,
     getRetryDelay: () => null,
     handleUnhandledError: () => {},
     async fetchFn(resource, options) {
@@ -49,7 +60,7 @@ export async function saveHls(url, writable, { signal, onWrite }) {
       if (required || !knownSegment) {
         const error = await inspectPlaylist(response, required);
         if (error) {
-          rejectedSource = error;
+          onReject?.(error);
           void response.body?.cancel().catch(() => {});
           throw new Error(error);
         }
@@ -57,7 +68,28 @@ export async function saveHls(url, writable, { signal, onWrite }) {
       return response;
     },
   });
-  const input = new Input({ source, formats: HLS_FORMATS });
+  return new Input({ source, formats: HLS_FORMATS });
+}
+
+export async function probeHlsMedia(url, signal) {
+  signal.throwIfAborted();
+  const input = createHlsInput(url, undefined, 512 * 1024);
+  const abort = () => input.dispose();
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    const video = await input.getPrimaryVideoTrack();
+    if (!video) return await input.getPrimaryAudioTrack() ? { kind: "audio" } : null;
+    const [width, height] = await Promise.all([video.getDisplayWidth(), video.getDisplayHeight()]);
+    return { kind: "video", resolution: globalThis.DouyinLocalMedia.streamResolution(width, height) };
+  } finally {
+    signal.removeEventListener("abort", abort);
+    input.dispose();
+  }
+}
+
+export async function saveHls(url, writable, { signal, onWrite }) {
+  let rejectedSource;
+  const input = createHlsInput(url, error => { rejectedSource = error; });
   const target = new StreamTarget(new WritableStream({
     async write(chunk) {
       signal.throwIfAborted();
