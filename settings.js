@@ -104,12 +104,12 @@
     folderId = requestedId || settings.folderId;
     handle = folderId && await folders.folder(folderId);
     const granted = handle && await handle.queryPermission(folders.permission) === "granted";
-    const locations = folders.locations(profiles);
+    const locations = await folders.savedLocations(profiles);
     const shared = locations.get(folderId)?.platforms.length > 1;
     locations.delete(folderId);
     reuse.hidden = Boolean(requestedId) || !locations.size;
-    reuse.replaceChildren(new Option("使用其他平台的文件夹…", ""), ...Array.from(locations, ([id, entry]) => {
-      const names = entry.platforms.map(key => media.platforms[key].name).join("、");
+    reuse.replaceChildren(new Option("使用已记录的文件夹…", ""), ...Array.from(locations, ([id, entry]) => {
+      const names = entry.platforms.map(key => media.platforms[key].name).join("、") || "最近使用";
       return new Option((entry.path || entry.name) + "（" + names + "）", id);
     }));
     savedPath = folderId === settings.folderId ? settings.path : "";
@@ -117,12 +117,13 @@
     pathInput.placeholder = handle?.name || (platform === "youtube" ? "Windows 下载文件夹" : "尚未选择文件夹");
     pathInput.readOnly = !handle || Boolean(requestedId);
     $("folder-status").hidden = !handle;
-    $("folder-status").textContent = granted ? "已授权" : "待授权";
+    $("folder-status").textContent = granted ? "已授权" : "已记录 · 待授权";
     $("folder-status").dataset.granted = String(Boolean(granted));
     const hint = shared ? "共用此文件夹的平台会同步完整路径。更换文件夹只影响当前平台。" :
       handle ? "可粘贴资源管理器中的完整路径。" :
-        locations.size ? "可直接使用其他平台的文件夹，也可以选择新文件夹。" : "选择一次，其他未设置的平台将共用此文件夹。";
-    $("folder-hint").textContent = requestedId ? "此文件夹用于之前提交的下载。" :
+        locations.size ? "可使用已记录的文件夹，也可以选择新文件夹。" : "选择一次，其他未设置的平台将共用此文件夹。";
+    $("folder-hint").textContent = handle && !granted ? "无需重选目录。点击「重新授权」，若 Chrome 提供「每次访问都允许」，请选择该项以保留权限。" :
+      requestedId ? "此文件夹用于之前提交的下载。" :
       platform === "youtube" && !savedPath ? "YouTube 默认保存到 Windows 下载文件夹。要使用所选目录，请粘贴并保存完整路径。" : hint;
     $("pick").hidden = Boolean(requestedId);
     $("pick").disabled = false;

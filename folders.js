@@ -2,6 +2,7 @@ globalThis.DouyinFolders = (() => {
   let database;
   const permission = { mode: "readwrite" };
   const media = globalThis.DouyinLocalMedia;
+  const historyKey = "recent-folders";
 
   function open() {
     return database ??= new Promise((resolve, reject) => {
@@ -75,13 +76,23 @@ globalThis.DouyinFolders = (() => {
     return read((await open()).transaction("settings").objectStore("settings"), "folder:" + id);
   }
 
+  async function savedLocations(all) {
+    const known = locations(all);
+    const recent = await read((await open()).transaction("settings").objectStore("settings"), historyKey);
+    for (const [id, { name, path }] of recent || []) {
+      if (!known.has(id)) known.set(id, { name, path, platforms: [] });
+    }
+    return known;
+  }
+
   function select(handle, platform = media.defaultPlatform) {
     return navigator.locks.request("douyin-folder-settings", async () => {
       const all = await profiles();
+      const known = await savedLocations(all);
       let folderId, path = "";
-      for (const [id, location] of locations(all)) {
+      for (const [id, location] of known) {
         const existing = await folder(id);
-        if (existing && await handle.isSameEntry(existing)) {
+        if (existing && await handle.isSameEntry(existing).catch(() => false)) {
           folderId = id;
           path = location.path;
           break;
@@ -90,8 +101,12 @@ globalThis.DouyinFolders = (() => {
       folderId ||= crypto.randomUUID();
       // Save inherited locations too, so changing one platform leaves the others in place.
       Object.assign(all[platform], { folderId, name: handle.name, path });
+      const active = locations(all);
+      const recent = [...known].filter(([id]) => !active.has(id)).slice(0, 8)
+        .map(([id, { name, path }]) => [id, { name, path }]);
       await write([
         ["folder:" + folderId, handle],
+        [historyKey, recent],
         ...Object.entries(all).map(([id, profile]) => [currentKey(id), profile]),
       ]);
       return folderId;
@@ -135,5 +150,5 @@ globalThis.DouyinFolders = (() => {
     });
   }
 
-  return { settings, profiles, locations, folder, select, rename, setBatchQuality, setPath, permission };
+  return { settings, profiles, savedLocations, folder, select, rename, setBatchQuality, setPath, permission };
 })();

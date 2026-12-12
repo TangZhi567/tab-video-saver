@@ -2,6 +2,7 @@
   "use strict";
 
   const media = globalThis.DouyinLocalMedia;
+  const folders = globalThis.DouyinFolders;
   const $ = id => document.getElementById(id);
   const tabs = document.querySelector(".tabs");
   let page;
@@ -310,6 +311,34 @@
     return files.map(file => ({ ...file, id: work.id, title: work.title, author: work.author, quality, partGroup }));
   }
 
+  // Use the download click before a slow page scan consumes Chrome's user activation.
+  async function restoreAccess(platform, pendingId) {
+    const folderId = pendingId || (await folders.settings(platform)).folderId;
+    const handle = folderId && await folders.folder(folderId);
+    if (!handle) {
+      await openSettings(platform);
+      return false;
+    }
+    let access = await handle.queryPermission(folders.permission).catch(() => null);
+    if (access === "granted" && !pendingId) return true;
+    if (access === "prompt") {
+      notify("已记住「" + handle.name + "」。若有「每次访问都允许」，可选择它保留权限。");
+      access = await handle.requestPermission(folders.permission).catch(() => null);
+      if (access && access !== "granted") {
+        notify("未获得写入权限，已保留原文件夹。可在下载设置中重新授权。", true);
+        return false;
+      }
+    }
+    if (access === "granted" && await chrome.runtime.sendMessage({ type: "folder-authorized", folderId })) {
+      notify();
+      return true;
+    }
+    if (pendingId) {
+      await chrome.tabs.create({ url: chrome.runtime.getURL("settings.html?" + new URLSearchParams({ folder: folderId, platform })) });
+    } else await openSettings(platform);
+    return false;
+  }
+
   async function submit(message, platform, skippedQuality = 0) {
     const result = await chrome.runtime.sendMessage(message);
     if (!result) throw new Error("无法提交下载，请重试。");
@@ -333,6 +362,7 @@
     updateButtons();
     notify();
     try {
+      if (!await restoreAccess("web")) return;
       await submit({ type: "enqueue-web", tabId, pageUrl, url, quality }, "web");
     } catch (error) {
       notify(error.message || "下载请求失败，请重新播放视频。", true);
@@ -367,6 +397,7 @@
       const label = $("quality").selectedOptions[0]?.textContent;
       const gallery = chosenGallery();
       const ids = new Set(selection);
+      if (!await restoreAccess(original.platform)) return;
       const latest = await read();
       if (latest.platform !== original.platform) {
         display(latest);
@@ -520,10 +551,16 @@
       await updateQueue();
     }
   });
-  $("authorize-folder").addEventListener("click", () => {
-    if (attention?.folderId) chrome.tabs.create({
-      url: chrome.runtime.getURL("settings.html?" + new URLSearchParams({ folder: attention.folderId, platform: attention.platform })),
-    });
+  $("authorize-folder").addEventListener("click", async () => {
+    if (!attention?.folderId) return;
+    $("authorize-folder").disabled = true;
+    try {
+      if (await restoreAccess(attention.platform, attention.folderId)) await updateQueue();
+    } catch {
+      notify("无法恢复文件夹访问权限，请打开下载设置检查。", true);
+    } finally {
+      $("authorize-folder").disabled = false;
+    }
   });
   for (const { name, site } of Object.values(media.platforms)) {
     if (!site) continue;

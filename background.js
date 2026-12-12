@@ -220,8 +220,26 @@ async function reconcile() {
   if (!queue.waiting.length && !Object.keys(queue.active).length) await chrome.alarms.clear(alarm);
 }
 
+async function resumeAuthorized(queue, folderIds) {
+  const granted = new Set();
+  for (const id of folderIds) {
+    const root = await folders.folder(id).catch(() => null);
+    if (root && await root.queryPermission(folders.permission).catch(() => null) === "granted") granted.add(id);
+  }
+  const released = queue.blocked.filter(entry => entry.permission && granted.has(entry.job.folderId));
+  if (released.length) {
+    queue.blocked = queue.blocked.filter(entry => !released.includes(entry));
+    queue.waiting.push(...released.map(entry => entry.job));
+    await save(queue);
+  }
+  return granted.size > 0;
+}
+
 async function startup() {
-  await updateAttention(await state());
+  const queue = await state();
+  const pending = new Set(queue.blocked.filter(entry => entry.permission).map(entry => entry.job.folderId));
+  await resumeAuthorized(queue, pending);
+  await updateAttention(queue);
   await reconcile();
 }
 chrome.runtime.onStartup.addListener(() => run(startup));
@@ -269,15 +287,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const senderPage = new URL(sender.url);
   if (senderPage.protocol !== "chrome-extension:" || senderPage.hostname !== chrome.runtime.id ||
       !["/popup.html", "/settings.html"].includes(senderPage.pathname)) return;
-  if (message?.type === "folder-authorized" && senderPage.pathname === "/settings.html") {
+  if (message?.type === "folder-authorized" && typeof message.folderId === "string") {
     run(async () => {
-      const root = await folders.folder(message.folderId);
-      if (!root || await root.queryPermission(folders.permission) !== "granted") return false;
       const queue = await state();
-      const released = queue.blocked.filter(entry => entry.permission && entry.job.folderId === message.folderId);
-      queue.blocked = queue.blocked.filter(entry => !released.includes(entry));
-      queue.waiting.push(...released.map(entry => entry.job));
-      await save(queue);
+      if (!await resumeAuthorized(queue, [message.folderId])) return false;
       await updateAttention(queue);
       return true;
     }).then(result => {
