@@ -187,12 +187,22 @@
   }
 
   async function readSpecialized(tabId, platform, message) {
-    const send = () => chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    const config = media.platforms[platform];
+    const readParts = message.type === "read-parts";
+    if (readParts && (!config.supportsParts || !media.isWorkId(message.id, platform))) return null;
+    const request = {
+      type: "read-media", origin: config.site, readEvent: media.readEvent, mediaEvent: media.mediaEvent,
+      timeout: readParts ? 23000 : config.pageTimeout,
+      args: readParts ? ["parts", message.id, media.batchQuality(message.preferred)] : [],
+    };
+    const send = () => chrome.tabs.sendMessage(tabId, request, { frameId: 0 });
     const result = await send().catch(() => null);
     if (result || message.type !== "read-page") return result;
     const target = { tabId };
-    await chrome.scripting.executeScript({ target, files: ["media.js", media.platforms[platform].pageScript], world: "MAIN" });
-    await chrome.scripting.executeScript({ target, files: ["media.js", "content.js"] });
+    const tab = await chrome.tabs.get(tabId);
+    if (media.platformForUrl(tab.url) !== platform) return null;
+    await chrome.scripting.executeScript({ target, files: ["media.js", config.pageScript], world: "MAIN" });
+    await chrome.scripting.executeScript({ target, files: ["content.js"] });
     return send();
   }
 
