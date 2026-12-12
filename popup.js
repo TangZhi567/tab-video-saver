@@ -261,8 +261,10 @@
   }
 
   function display(result, initial = false) {
+    const changedPlatform = !page || page.platform !== result.platform;
     if (page?.platform !== result.platform || page?.parts?.id !== result.parts?.id) partial = null;
     page = result;
+    if (changedPlatform) void updateQueue();
     const config = media.platforms[result.platform];
     const name = config?.name;
     $("brand-title").textContent = name ? name + "下载" : "视频下载";
@@ -462,6 +464,7 @@
   }
 
   async function updateQueue() {
+    if (!page) return;
     try {
       const platform = page?.platform;
       const queue = await chrome.runtime.sendMessage({ type: "status", platform });
@@ -483,6 +486,13 @@
       $("queue-status").textContent = parts.join(" · ");
       show("queue-status", parts.length > 0);
       const mediaErrors = {
+        NETWORK_FAILED: "下载连接中断，请刷新视频页后重试。",
+        NETWORK_PLAYLIST: "无法读取视频清单，请刷新视频页后重试。",
+        NETWORK_SEGMENT: "音视频分段下载失败，请检查网络后重试。",
+        SERVER_BAD_CONTENT: "服务器未返回有效的媒体内容，请重新播放后重试。",
+        SERVER_ACCESS_DENIED: "服务器拒绝访问，请刷新视频页后重试。",
+        FILE_NotFoundError: "下载文件夹已移动或删除，请重新选择。",
+        FILE_QuotaExceededError: "磁盘空间不足，请清理空间后重试。",
         SOURCE_EXPIRED: "媒体地址已过期，请重新打开作品后下载。",
         SOURCE_ENCRYPTED: "该 HLS 流已加密。",
         SOURCE_LIVE: "该 HLS 流正在直播，仅支持保存点播视频。",
@@ -501,6 +511,10 @@
       $("queue-status").title = mediaErrors[queue.lastError] ||
         (queue.lastError?.startsWith("FILE_") ? "文件写入失败，请检查目录权限和可用空间。" :
           queue.lastError ? "媒体地址暂时不可用，请打开作品重试。" : "");
+      const failure = platform !== "youtube" && queue.failed && $("queue-status").title;
+      const errorText = failure ? "上次下载失败 · " + failure : "";
+      if ($("queue-error").textContent !== errorText) $("queue-error").textContent = errorText;
+      show("queue-error", Boolean(errorText));
       attention = queue.attention;
       show("attention", Boolean(attention));
       if (attention) {
@@ -574,7 +588,6 @@
   $("open-downloads").addEventListener("click", () => chrome.tabs.create({ url: "chrome://downloads/" }));
 
   refresh(true);
-  updateQueue();
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "session" && page?.platform === "web" && changes[media.webStorageKey(page.tabId)] && !$("refresh").disabled) {
       void refresh(false, false);

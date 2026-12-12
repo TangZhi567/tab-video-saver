@@ -29,12 +29,24 @@ async function inspectPlaylist(response, required, onPlaylist, body = response.c
   }
 }
 
-export async function readHlsManifest(url, signal) {
-  const response = await fetch(url, { credentials: "omit", signal });
-  if (!response.ok || !globalThis.DouyinLocalMedia.webUrl(response.url)) {
-    void response.body?.cancel().catch(() => {});
+async function fetchHls(resource, options, isPlaylist, onReject) {
+  const failure = isPlaylist ? "NETWORK_PLAYLIST" : "NETWORK_SEGMENT";
+  const response = await fetch(resource, options).catch(() => null);
+  if (!response) {
+    onReject?.(failure);
     return null;
   }
+  if (!response.ok || !globalThis.DouyinLocalMedia.webUrl(response.url)) {
+    void response.body?.cancel().catch(() => {});
+    onReject?.([401, 403].includes(response.status) ? "SERVER_ACCESS_DENIED" : failure);
+    return null;
+  }
+  return response;
+}
+
+export async function readHlsManifest(url, signal, onReject) {
+  const response = await fetchHls(url, { credentials: "omit", signal }, true, onReject);
+  if (!response) return null;
   let manifest;
   const status = await inspectPlaylist(response, true, (text, url) => { manifest = { text, url }; }, response.body);
   return manifest && { ...manifest, status };
@@ -42,6 +54,7 @@ export async function readHlsManifest(url, signal) {
 
 function createHlsInput(url, onReject, { maxCacheSize = 8 * 1024 * 1024, playlist } = {}) {
   const media = globalThis.DouyinLocalMedia;
+  let master = playlist;
   const options = {
     requestInit: { credentials: "omit" },
     maxCacheSize,
@@ -50,16 +63,24 @@ function createHlsInput(url, onReject, { maxCacheSize = 8 * 1024 * 1024, playlis
     async fetchFn(resource, options) {
       const requestUrl = media.webUrl(resource instanceof Request ? resource.url : String(resource));
       if (!requestUrl) throw new Error("Unsupported HLS address");
-      const response = await fetch(resource, options);
-      if (!response.ok || !media.webUrl(response.url)) {
-        void response.body?.cancel().catch(() => {});
-        throw new Error("HLS source unavailable");
+      // Some CDNs send an invalid compressed response for ranged playlist requests.
+      // Fetch the whole text playlist, but preserve byte ranges on media segments.
+      const isPlaylist = requestUrl === url || master?.variants.has(requestUrl) ||
+        master?.renditions.has(requestUrl) || media.webVideoFormat(requestUrl) === "hls";
+      if (isPlaylist) {
+        const headers = new Headers(options.headers);
+        headers.delete("Range");
+        options = { ...options, headers };
       }
+      const response = await fetchHls(resource, options, isPlaylist, onReject);
+      if (!response) throw new Error("HLS source unavailable");
       const mime = response.headers.get("content-type") || "";
-      const required = requestUrl === url || media.webVideoFormat(response.url, mime) === "hls";
+      const required = isPlaylist || media.webVideoFormat(response.url, mime) === "hls";
       const knownSegment = /^(?:video\/(?:mp4|mp2t)|audio\/(?:mp4|mpeg|aac))\b/i.test(mime);
       if (required || !knownSegment) {
-        const error = await inspectPlaylist(response, required);
+        const error = await inspectPlaylist(response, required, (text, url) => {
+          if (!master && text.includes("#EXT-X-STREAM-INF:")) master = parseManifest({ text, url });
+        });
         if (error) {
           onReject?.(error);
           void response.body?.cancel().catch(() => {});
@@ -94,16 +115,17 @@ export async function probeHlsMedia(url, signal) {
 }
 
 export async function saveHls(url, writable, { signal, onWrite, quality }) {
+  let rejectedSource;
+  const reject = error => { rejectedSource ??= error; };
   let playlist;
   if (quality) {
-    const master = await readHlsManifest(url, signal);
-    if (!master) return "SERVER_BAD_CONTENT";
+    const master = await readHlsManifest(url, signal, reject);
+    if (!master) return rejectedSource || "SERVER_BAD_CONTENT";
     if (master.status) return master.status;
     playlist = parseManifest(master, quality);
     if (!playlist.filtered) return "SOURCE_EXPIRED";
   }
-  let rejectedSource;
-  const input = createHlsInput(url, error => { rejectedSource = error; }, { playlist });
+  const input = createHlsInput(url, reject, { playlist });
   const target = new StreamTarget(new WritableStream({
     async write(chunk) {
       signal.throwIfAborted();

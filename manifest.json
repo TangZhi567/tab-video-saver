@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "网页视频下载",
-  "version": "2.2.6",
+  "version": "2.2.7",
   "description": "自动识别网页视频，支持常见直链和 HLS 点播，以及抖音、哔哩哔哩和 YouTube。",
   "minimum_chrome_version": "111",
   "permissions": ["downloads", "storage", "alarms", "declarativeNetRequestWithHostAccess", "webRequest", "webNavigation", "scripting", "nativeMessaging"],
