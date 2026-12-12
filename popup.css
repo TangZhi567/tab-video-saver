@@ -57,6 +57,7 @@ main { padding: 16px 18px 14px; }
 #download-parts { width: 100%; }
 .web-videos { padding: 12px; }
 .web-videos h2 { margin: 0 0 6px; font-size: 15px; }
+#youtube-title { overflow-wrap: anywhere; }
 .web-videos h2 span, .web-meta { color: var(--muted); font-size: 12px; }
 #web-list { display: grid; max-height: 312px; overflow-y: auto; list-style: none; margin: 0; padding: 0; }
 #web-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 0; }

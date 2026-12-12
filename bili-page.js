@@ -1,5 +1,7 @@
 (() => {
   const media = globalThis.DouyinLocalMedia;
+  if (globalThis.tabVideoSaverBilibiliV2) return;
+  globalThis.tabVideoSaverBilibiliV2 = true;
   const api = "https://api.bilibili.com";
   const platform = "bilibili";
   const detailCache = new Map();
@@ -182,10 +184,10 @@
     };
   }
 
-  window.addEventListener("douyin-local:read:v1", event => {
+  window.addEventListener(media.readEvent, event => {
     if (typeof event.detail !== "string" || event.detail.length > 180) return;
     const [nonce, action, id, preferred] = event.detail.split("|");
-    const send = data => window.dispatchEvent(new CustomEvent("douyin-local:media:v1", {
+    const send = data => window.dispatchEvent(new CustomEvent(media.mediaEvent, {
       detail: JSON.stringify({ nonce, ...data }),
     }));
     const route = currentRoute();

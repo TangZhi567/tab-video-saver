@@ -2,6 +2,7 @@ import "./media.js";
 import "./folders.js";
 import "./disk.js";
 import { readWebVideos, refreshWebBadges } from "./web-video.js";
+import { downloadYouTube, youTubeStatus } from "./youtube.js";
 
 const media = globalThis.DouyinLocalMedia;
 const folders = globalThis.DouyinFolders;
@@ -285,6 +286,15 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return true;
   }
   if (senderPage.pathname !== "/popup.html") return;
+  if (message?.type === "enqueue-youtube") {
+    (async () => {
+      if (!Number.isInteger(message.tabId) || !media.isWorkId(message.videoId, "youtube")) return { changed: true };
+      const tab = await chrome.tabs.get(message.tabId);
+      if (media.youTubeId(tab.url) !== message.videoId) return { changed: true };
+      return downloadYouTube(message.videoId, await folders.settings("youtube"));
+    })().then(reply, () => reply(null));
+    return true;
+  }
   if (message?.type === "read-web") {
     readWebVideos(message.tabId, message.rescan === true).then(reply, () => reply(null));
     return true;
@@ -297,6 +307,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       const entry = queue.blocked.find(item => item.conflict) || queue.blocked[0];
       const progress = [...transfers.values()];
       const settings = await folders.settings(platform);
+      const native = platform === "youtube" ? youTubeStatus() : null;
       return {
         waiting: queue.waiting.length, active: Object.keys(queue.active).length, completed: queue.completed, failed: queue.failed,
         lastError: queue.lastError, folderName: settings.name, folderPath: settings.path, batchQuality: settings.batchQuality,
@@ -307,6 +318,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         percent: progress.length && progress.every(item => item.total)
           ? Math.min(100, Math.floor(100 * progress.reduce((sum, item) => sum + item.received, 0) /
             progress.reduce((sum, item) => sum + item.total, 0))) : null,
+        ...(native ? {
+          ...native, waiting: 0, lastError: native.lastError, folderPath: settings.path || "",
+          folderName: settings.path ? settings.name : "Windows 下载文件夹",
+        } : {}),
       };
     }).then(reply, () => reply(null));
     return true;
@@ -331,7 +346,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     }, () => reply(false));
     return true;
   }
-  if (!web && (message?.type !== "enqueue" || !Array.isArray(message.files) || platform === "web")) return;
+  if (!web && (message?.type !== "enqueue" || !Array.isArray(message.files) || ["web", "youtube"].includes(platform))) return;
   if (!web && message.platform && message.platform !== platform) return;
   run(async () => {
     let files = message.files;

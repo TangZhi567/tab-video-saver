@@ -7,6 +7,9 @@ globalThis.DouyinLocalMedia = (() => {
   const idPattern = /^\d{10,25}$/;
   const isId = value => typeof value === "string" && idPattern.test(value);
   const isBiliId = value => typeof value === "string" && /^(?:BV[A-Za-z0-9]{10}|av\d{1,20})(?:-P[1-9]\d{0,4})?$/i.test(value);
+  const isYouTubeId = value => typeof value === "string" && /^[A-Za-z0-9_-]{11}$/.test(value);
+  const readEvent = "tab-video-saver:read:v2";
+  const mediaEvent = "tab-video-saver:media:v2";
   const biliHosts = ["bilivideo.com", "bilivideo.cn", "acgvideo.com"];
   const platforms = {
     douyin: {
@@ -18,6 +21,7 @@ globalThis.DouyinLocalMedia = (() => {
         "amemv.com", "snssdk.com", "bytefcdnrd.com", "zjcdn.com", "zijieapi.com",
       ],
       siteMediaPath: playPath,
+      pageScript: "page.js",
       isWorkId: isId,
       exampleWorkId: "7391111111111111111",
       pageTimeout: 1400,
@@ -26,6 +30,7 @@ globalThis.DouyinLocalMedia = (() => {
     bilibili: {
       name: "哔哩哔哩",
       site: "https://www.bilibili.com",
+      pageScript: "bili-page.js",
       mediaHosts: [...biliHosts, "hdslb.com"],
       upgradeHttp: true,
       isWorkId: isBiliId,
@@ -34,6 +39,13 @@ globalThis.DouyinLocalMedia = (() => {
       waitForVideo: true,
       audioLabel: "保存音频",
       supportsParts: true,
+    },
+    youtube: {
+      name: "YouTube",
+      site: "https://www.youtube.com",
+      siteAliases: ["https://youtube.com", "https://m.youtube.com"],
+      isWorkId: isYouTubeId,
+      exampleWorkId: "aqz-KE-bpKQ",
     },
     web: {
       name: "通用网页",
@@ -50,10 +62,21 @@ globalThis.DouyinLocalMedia = (() => {
     try {
       const { origin, protocol, username, password } = new URL(value);
       if (!["http:", "https:"].includes(protocol) || username || password) return "";
-      return Object.keys(platforms).find(key => platforms[key].site === origin) || "web";
+      return Object.keys(platforms).find(key => {
+        const { site, siteAliases } = platforms[key];
+        return site === origin || siteAliases?.includes(origin);
+      }) || "web";
     } catch {
       return "";
     }
+  }
+
+  function youTubeId(value) {
+    if (platformForUrl(value) !== "youtube") return "";
+    const url = new URL(value);
+    const id = url.pathname === "/watch" ? url.searchParams.get("v") :
+      /^\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{11})\/?$/.exec(url.pathname)?.[1];
+    return isYouTubeId(id) ? id : "";
   }
 
   function webUrl(value) {
@@ -112,7 +135,7 @@ globalThis.DouyinLocalMedia = (() => {
 
   function mediaUrl(value, platform = defaultPlatform) {
     if (platform === "web") return webUrl(value);
-    if (!Object.hasOwn(platforms, platform) || typeof value !== "string" ||
+    if (!platforms[platform]?.mediaHosts || typeof value !== "string" ||
         value.length > 6000 || !/^(?:https?:)?\/\//i.test(value)) return "";
     const config = platforms[platform];
     try {
@@ -358,7 +381,8 @@ globalThis.DouyinLocalMedia = (() => {
     }[kind] || "mp4");
   }
 
-  return { defaultPlatform, platforms, platformId, platformForUrl, webUrl, webVideoFormat, webStorageKey, webStoragePrefix,
+  return { defaultPlatform, platforms, platformId, platformForUrl, youTubeId, readEvent, mediaEvent,
+    webUrl, webVideoFormat, webStorageKey, webStoragePrefix,
     biliHosts, isId, isBiliId, isWorkId, route, mediaUrl, urls,
     isSegment, isBiliTrackUrl, isAudioUrl, readWork, primary, filename, extension, namingFields, normalizeNaming,
     streamResolution, streamFps, qualityLabel,

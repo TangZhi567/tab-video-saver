@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "网页视频下载",
-  "version": "2.2.0",
-  "description": "自动识别网页视频，支持下载常见视频文件和 HLS 点播，并提供抖音与哔哩哔哩专用解析。",
+  "version": "2.2.1",
+  "description": "自动识别网页视频，支持常见直链和 HLS 点播，以及抖音、哔哩哔哩和 YouTube。",
   "minimum_chrome_version": "111",
-  "permissions": ["downloads", "storage", "alarms", "declarativeNetRequestWithHostAccess", "webRequest", "webNavigation"],
+  "permissions": ["downloads", "storage", "alarms", "declarativeNetRequestWithHostAccess", "webRequest", "webNavigation", "scripting", "nativeMessaging"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "options_ui": { "page": "settings.html", "open_in_tab": true },
   "background": { "service_worker": "background.js", "type": "module" },
@@ -33,7 +33,7 @@
     },
     {
       "matches": ["http://*/*", "https://*/*"],
-      "exclude_matches": ["https://www.douyin.com/*", "https://www.bilibili.com/*"],
+      "exclude_matches": ["https://www.douyin.com/*", "https://www.bilibili.com/*", "https://*.youtube.com/*"],
       "js": ["media.js", "web-video-page.js"],
       "all_frames": true,
       "run_at": "document_start"

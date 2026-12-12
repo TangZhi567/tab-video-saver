@@ -2,6 +2,8 @@
   "use strict";
 
   const media = globalThis.DouyinLocalMedia;
+  if (globalThis.tabVideoSaverDouyinV2) return;
+  globalThis.tabVideoSaverDouyinV2 = true;
   const cache = new Map();
   const posts = new Map();
   const parsedScripts = new WeakSet();
@@ -10,8 +12,6 @@
   const playerSelector = "#sliderVideo, xg-player, .xgplayer";
   const workLinks = 'a[href*="/video/"],a[href*="/note/"],a[href*="/slides/"]';
   const workCards = '[href*="/video/"],[href*="/note/"],[href*="/slides/"],[data-aweme-id]';
-  const requestEvent = "douyin-local:read:v1";
-  const responseEvent = "douyin-local:media:v1";
 
   function remember(work) {
     const old = cache.get(work.id);
@@ -289,15 +289,17 @@
   }
 
   function send(detail) {
-    window.dispatchEvent(new CustomEvent(responseEvent, { detail: JSON.stringify(detail) }));
+    window.dispatchEvent(new CustomEvent(media.mediaEvent, { detail: JSON.stringify(detail) }));
   }
 
-  window.addEventListener(requestEvent, event => {
+  window.addEventListener(media.readEvent, event => {
     if (typeof event.detail !== "string" || event.detail.length > 180 || event.detail.includes("|")) return;
     const route = media.route(location.href);
-    hydration();
-    const current = currentWork(route);
-    const author = authorWorks(route);
+    try { hydration(); } catch { /* Metadata sources may change while the player is loading. */ }
+    let current = null;
+    let author = [];
+    try { current = currentWork(route); } catch { /* Retry when the player is ready. */ }
+    try { author = authorWorks(route); } catch { /* The author list is optional. */ }
     send({ nonce: event.detail, current, author, profile: route.profile });
   });
 })();

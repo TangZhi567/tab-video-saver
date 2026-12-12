@@ -104,13 +104,14 @@
     const granted = handle && await handle.queryPermission(folders.permission) === "granted";
     savedPath = folderId === settings.folderId ? settings.path : "";
     pathInput.value = savedPath;
-    pathInput.placeholder = handle?.name || "尚未选择文件夹";
+    pathInput.placeholder = handle?.name || (platform === "youtube" ? "Windows 下载文件夹" : "尚未选择文件夹");
     pathInput.readOnly = !handle || Boolean(requestedId);
     $("folder-status").hidden = !handle;
     $("folder-status").textContent = granted ? "已授权" : "待授权";
     $("folder-status").dataset.granted = String(Boolean(granted));
     $("folder-hint").textContent = requestedId ? "此文件夹用于之前提交的下载。" :
-      handle ? "可在这里粘贴资源管理器中的完整路径。" : "选择并授权文件夹后，下载会自动保存到这里。";
+      platform === "youtube" ? "YouTube 默认保存到 Windows 下载文件夹。更换位置时，请选择文件夹并填写完整路径。" :
+        handle ? "可在这里粘贴资源管理器中的完整路径。" : "选择并授权文件夹后，下载会自动保存到这里。";
     $("pick").hidden = Boolean(requestedId);
     $("pick").disabled = false;
     $("pick").textContent = handle ? "更换文件夹" : "选择文件夹";

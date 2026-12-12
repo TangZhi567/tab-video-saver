@@ -13,6 +13,7 @@
   let attention;
   let partial;
   let webSignature = "";
+  let youtubeActive = false;
 
   const fingerprint = work => work?.id || work?.variants?.[0]?.urls?.[0] || "";
   const fileKey = file => file.kind + ":" + file.number;
@@ -39,6 +40,7 @@
     show("current", mode === "current");
     show("author", mode === "author");
     show("web-videos", mode === "web");
+    show("youtube", mode === "youtube");
     $("current-tab").setAttribute("aria-pressed", String(mode === "current"));
     $("author-tab").setAttribute("aria-pressed", String(mode === "author"));
   }
@@ -157,6 +159,7 @@
     $("download").disabled = busy || (Boolean(work?.album.length) && count === 0);
     $("download-cover").disabled = $("download-audio").disabled = busy;
     $("download-author").disabled = busy || !selection.size;
+    $("download-youtube").disabled = busy || youtubeActive;
     const config = media.platforms[page?.platform];
     const partCount = config?.supportsParts && page.parts?.count;
     $("download-audio").textContent = config?.audioLabel || "保存音频";
@@ -171,6 +174,16 @@
     for (const button of $("web-list").querySelectorAll("button")) button.disabled = busy;
   }
 
+  async function readSpecialized(tabId, platform, message) {
+    const send = () => chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    const result = await send().catch(() => null);
+    if (result || message.type !== "read-page") return result;
+    const target = { tabId };
+    await chrome.scripting.executeScript({ target, files: ["media.js", media.platforms[platform].pageScript], world: "MAIN" });
+    await chrome.scripting.executeScript({ target, files: ["media.js", "content.js"] });
+    return send();
+  }
+
   async function read(message = { type: "read-page" }, rescan = true) {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     const platform = media.platformForUrl(tab?.url);
@@ -180,7 +193,12 @@
         const result = await chrome.runtime.sendMessage({ type: "read-web", tabId: tab.id, rescan });
         return result ? { ...result, tabId: tab.id, platform } : { reload: true, platform };
       }
-      const result = await chrome.tabs.sendMessage(tab.id, message);
+      if (platform === "youtube") {
+        const videoId = media.youTubeId(tab.url);
+        const title = tab.title?.replace(/\s*[-–]\s*YouTube\s*$/i, "").trim() || "YouTube 视频";
+        return { platform, tabId: tab.id, videoId, title };
+      }
+      const result = await readSpecialized(tab.id, platform, message);
       return result ? { ...result, platform } : { reload: true, platform };
     } catch {
       return { reload: true, platform };
@@ -206,6 +224,13 @@
     tabs.hidden = !page.profile;
     if (result.platform === "web") {
       renderWebVideos(result);
+      updateButtons();
+      return;
+    }
+    if (result.platform === "youtube") {
+      view(result.videoId ? "youtube" : "current");
+      if (result.videoId) $("youtube-title").textContent = result.title;
+      else empty("请打开 YouTube 视频", "进入具体的视频或 Shorts 播放页后再下载。");
       updateButtons();
       return;
     }
@@ -266,6 +291,21 @@
       await submit({ type: "enqueue-web", tabId, pageUrl, url }, "web");
     } catch (error) {
       notify(error.message || "下载请求失败，请重新播放视频。", true);
+    } finally {
+      busy = false;
+      updateButtons();
+    }
+  }
+
+  async function submitYouTubeVideo() {
+    if (busy || youtubeActive || !page?.videoId) return;
+    busy = true;
+    updateButtons();
+    notify();
+    try {
+      await submit({ type: "enqueue-youtube", tabId: page.tabId, videoId: page.videoId }, "youtube");
+    } catch (error) {
+      notify(error.message || "无法开始 YouTube 下载。", true);
     } finally {
       busy = false;
       updateButtons();
@@ -347,8 +387,12 @@
 
   async function updateQueue() {
     try {
-      const queue = await chrome.runtime.sendMessage({ type: "status", platform: page?.platform });
-      if (!queue) return;
+      const platform = page?.platform;
+      const queue = await chrome.runtime.sendMessage({ type: "status", platform });
+      if (!queue || platform !== page?.platform) return;
+      youtubeActive = platform === "youtube" && Boolean(queue.active);
+      $("download-youtube").textContent = youtubeActive ? "正在下载…" : "下载视频";
+      $("download-youtube").disabled = busy || youtubeActive;
       const parts = [
         queue.active ? `下载中 ${queue.active}` : "",
         queue.percent === null ? "" : `${queue.percent}%`,
@@ -367,7 +411,17 @@
         SOURCE_ENCRYPTED: "该 HLS 流已加密。",
         SOURCE_LIVE: "该 HLS 流正在直播，仅支持保存点播视频。",
         SOURCE_UNSUPPORTED: "该媒体流没有可保存的视频轨道，或格式无法转换。",
+        HOST_NOT_READY: "YouTube 下载组件未连接。请运行扩展目录中的 native/install-youtube-host.ps1。",
+        TOOLS_MISSING: "YouTube 下载需要 yt-dlp 和 FFmpeg。",
+        INVALID_FOLDER: "YouTube 保存路径不可用，请在设置中检查路径。",
+        INVALID_VIDEO: "当前 YouTube 视频地址无效。",
+        SIGN_IN_REQUIRED: "YouTube 要求登录后访问此视频。",
+        VIDEO_UNAVAILABLE: "YouTube 当前无法提供此视频。",
+        HOST_FAILED: "YouTube 下载组件运行失败。",
+        DOWNLOAD_FAILED: "YouTube 未提供可下载的媒体，或下载中断。",
       };
+      if (platform === "youtube" && queue.lastError) notify(mediaErrors[queue.lastError] || "YouTube 下载失败。", true);
+      else if (platform === "youtube" && queue.saved) notify("已保存 " + queue.saved);
       $("queue-status").title = mediaErrors[queue.lastError] ||
         (queue.lastError?.startsWith("FILE_") ? "文件写入失败，请检查目录权限和可用空间。" :
           queue.lastError ? "媒体地址暂时不可用，请打开作品重试。" : "");
@@ -408,6 +462,7 @@
   $("download-audio").addEventListener("click", () => enqueue("audio"));
   $("download-author").addEventListener("click", () => enqueue("author"));
   $("download-parts").addEventListener("click", () => enqueue("parts"));
+  $("download-youtube").addEventListener("click", submitYouTubeVideo);
   $("download-loaded").addEventListener("click", () => enqueue("loaded"));
   $("conflict-actions").addEventListener("click", async event => {
     const action = event.target.dataset.resolution;
