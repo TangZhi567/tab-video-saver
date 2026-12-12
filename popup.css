@@ -94,7 +94,8 @@ main { padding: 16px 18px 14px; }
 .settings-card { display: grid; gap: 9px; padding: 17px; margin-bottom: 12px; }
 .settings-card h2, .settings-card label { font-size: 15px; font-weight: 750; }
 .settings-card p { color: var(--muted); overflow-wrap: anywhere; }
-#batch-quality { justify-self: start; max-width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+#batch-quality, #reuse-folder { justify-self: start; max-width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+#reuse-folder { width: 100%; min-width: 0; color: var(--accent); cursor: pointer; }
 #batch-quality-hint { font-size: 12px; }
 .settings-heading, .folder-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .folder-status { border-radius: 6px; padding: 2px 7px; background: #fbeced; color: #8b2e45; font-size: 11px; white-space: nowrap; }

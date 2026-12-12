@@ -16,6 +16,7 @@
   $("platform-tabs").hidden = Boolean(requestedId);
   $("back").href = "settings.html?" + new URLSearchParams({ platform });
   const pathInput = $("folder-path");
+  const reuse = $("reuse-folder");
   const names = $("naming-fields");
   const batchQuality = $("batch-quality");
   batchQuality.replaceChildren(...media.batchQualities.map(value => new Option(
@@ -98,10 +99,19 @@
   }
 
   async function refresh() {
-    const settings = await folders.settings(platform);
+    const profiles = await folders.profiles();
+    const settings = profiles[platform];
     folderId = requestedId || settings.folderId;
     handle = folderId && await folders.folder(folderId);
     const granted = handle && await handle.queryPermission(folders.permission) === "granted";
+    const locations = folders.locations(profiles);
+    const shared = locations.get(folderId)?.platforms.length > 1;
+    locations.delete(folderId);
+    reuse.hidden = Boolean(requestedId) || !locations.size;
+    reuse.replaceChildren(new Option("使用其他平台的文件夹…", ""), ...Array.from(locations, ([id, entry]) => {
+      const names = entry.platforms.map(key => media.platforms[key].name).join("、");
+      return new Option((entry.path || entry.name) + "（" + names + "）", id);
+    }));
     savedPath = folderId === settings.folderId ? settings.path : "";
     pathInput.value = savedPath;
     pathInput.placeholder = handle?.name || (platform === "youtube" ? "Windows 下载文件夹" : "尚未选择文件夹");
@@ -109,9 +119,11 @@
     $("folder-status").hidden = !handle;
     $("folder-status").textContent = granted ? "已授权" : "待授权";
     $("folder-status").dataset.granted = String(Boolean(granted));
+    const hint = shared ? "共用此文件夹的平台会同步完整路径。更换文件夹只影响当前平台。" :
+      handle ? "可粘贴资源管理器中的完整路径。" :
+        locations.size ? "可直接使用其他平台的文件夹，也可以选择新文件夹。" : "选择一次，其他未设置的平台将共用此文件夹。";
     $("folder-hint").textContent = requestedId ? "此文件夹用于之前提交的下载。" :
-      platform === "youtube" ? "YouTube 默认保存到 Windows 下载文件夹。更换位置时，请选择文件夹并填写完整路径。" :
-        handle ? "可在这里粘贴资源管理器中的完整路径。" : "选择并授权文件夹后，下载会自动保存到这里。";
+      platform === "youtube" && !savedPath ? "YouTube 默认保存到 Windows 下载文件夹。要使用所选目录，请粘贴并保存完整路径。" : hint;
     $("pick").hidden = Boolean(requestedId);
     $("pick").disabled = false;
     $("pick").textContent = handle ? "更换文件夹" : "选择文件夹";
@@ -131,6 +143,21 @@
     await refresh();
     feedback(ok ? "已保存，可以返回视频页面继续下载。" : "文件夹已选择，请确认 Chrome 的访问权限。", !ok);
   }
+
+  reuse.addEventListener("change", async () => {
+    if (!reuse.value) return;
+    reuse.disabled = true;
+    feedback();
+    try {
+      const chosen = await folders.folder(reuse.value);
+      await authorized(await folders.select(chosen, platform));
+    } catch {
+      reuse.value = "";
+      feedback("无法使用该文件夹，请重新选择。", true);
+    } finally {
+      reuse.disabled = false;
+    }
+  });
 
   $("pick").addEventListener("click", async () => {
     feedback();
@@ -157,9 +184,9 @@
     const draft = pathInput.value;
     try {
       savedPath = await folders.setPath(folderId, draft, platform);
-      if (pathInput.value === draft) pathInput.value = savedPath;
+      if (pathInput.value === draft) await refresh();
       updatePathActions();
-      feedback("路径已保存。");
+      feedback("路径已保存，共用此文件夹的平台已同步。");
     } catch (error) {
       feedback(error.message || "保存路径失败，请重试。", true);
     }
@@ -202,5 +229,11 @@
     }
   });
 
-  refresh().catch(() => feedback("无法读取下载设置，请刷新页面。", true));
+  function reloadSettings() {
+    refresh().catch(() => feedback("无法读取下载设置，请刷新页面。", true));
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && pathInput.value === savedPath) reloadSettings();
+  });
+  reloadSettings();
 })();

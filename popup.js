@@ -315,7 +315,7 @@
     if (!result) throw new Error("无法提交下载，请重试。");
     if (result.changed) throw new Error("视频来源已变化，请重新选择。");
     if (result.needsFolder) {
-      notify("请先在下载设置中选择并授权文件夹。", true);
+      notify("请在下载设置中选择文件夹或恢复访问权限。", true);
       await openSettings(platform);
       return;
     }
