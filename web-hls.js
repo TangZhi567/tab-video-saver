@@ -1,4 +1,5 @@
-import { Conversion, HLS_FORMATS, Input, Mp4OutputFormat, Output, StreamTarget, UrlSource } from "./vendor/mediabunny-1.66.5.mjs";
+import { parseManifest } from "./hls-playlist.js";
+import { BufferSource, CustomPathedSource, Conversion, HLS_FORMATS, Input, Mp4OutputFormat, Output, StreamTarget, UrlSource } from "./vendor/mediabunny-1.66.5.mjs";
 
 async function inspectPlaylist(response, required, onPlaylist, body = response.clone().body) {
   const reader = body?.getReader();
@@ -39,9 +40,9 @@ export async function readHlsManifest(url, signal) {
   return manifest && { ...manifest, status };
 }
 
-function createHlsInput(url, onReject, maxCacheSize = 8 * 1024 * 1024) {
+function createHlsInput(url, onReject, { maxCacheSize = 8 * 1024 * 1024, playlist } = {}) {
   const media = globalThis.DouyinLocalMedia;
-  const source = new UrlSource(url, {
+  const options = {
     requestInit: { credentials: "omit" },
     maxCacheSize,
     getRetryDelay: () => null,
@@ -67,13 +68,18 @@ function createHlsInput(url, onReject, maxCacheSize = 8 * 1024 * 1024) {
       }
       return response;
     },
-  });
+  };
+  const source = playlist
+    ? new CustomPathedSource(playlist.url, ({ isRoot, path }) => isRoot
+      ? new BufferSource(new TextEncoder().encode(playlist.filtered))
+      : new UrlSource(path, options))
+    : new UrlSource(url, options);
   return new Input({ source, formats: HLS_FORMATS });
 }
 
 export async function probeHlsMedia(url, signal) {
   signal.throwIfAborted();
-  const input = createHlsInput(url, undefined, 512 * 1024);
+  const input = createHlsInput(url, undefined, { maxCacheSize: 512 * 1024 });
   const abort = () => input.dispose();
   signal.addEventListener("abort", abort, { once: true });
   try {
@@ -87,9 +93,17 @@ export async function probeHlsMedia(url, signal) {
   }
 }
 
-export async function saveHls(url, writable, { signal, onWrite }) {
+export async function saveHls(url, writable, { signal, onWrite, quality }) {
+  let playlist;
+  if (quality) {
+    const master = await readHlsManifest(url, signal);
+    if (!master) return "SERVER_BAD_CONTENT";
+    if (master.status) return master.status;
+    playlist = parseManifest(master, quality);
+    if (!playlist.filtered) return "SOURCE_EXPIRED";
+  }
   let rejectedSource;
-  const input = createHlsInput(url, error => { rejectedSource = error; });
+  const input = createHlsInput(url, error => { rejectedSource = error; }, { playlist });
   const target = new StreamTarget(new WritableStream({
     async write(chunk) {
       signal.throwIfAborted();

@@ -13,6 +13,7 @@
   let attention;
   let partial;
   let webSignature = "";
+  const webSelections = new Map();
   let youtubeActive = false;
 
   const fingerprint = work => work?.id || work?.variants?.[0]?.urls?.[0] || "";
@@ -114,6 +115,60 @@
     updateButtons();
   }
 
+  function webItem(result, video, index) {
+    const item = $("web-item").content.firstElementChild.cloneNode(true);
+    const title = item.querySelector(".web-name");
+    title.textContent = title.title = video.title;
+    const hls = video.format === "hls";
+    const format = video.format === "video" ? "视频" : video.format.toUpperCase();
+    item.querySelector(".web-format").textContent = hls ? "HLS → MP4" : format;
+    const size = video.size ? (video.size / 1024 / 1024).toLocaleString("zh-CN", { maximumFractionDigits: 1 }) + " MB" : "";
+    const qualities = video.hls?.qualities || [];
+    const single = qualities.length === 1 ? qualities[0] : video;
+    const fps = single.fps || video.hls?.fps;
+    const quality = !qualities.length && video.hls?.kind === "master" ? "自动画质" :
+      qualities.length <= 1 && (single.resolution || fps) ? media.qualityLabel(single.resolution, fps) : "";
+    item.querySelector(".web-details").textContent = [quality, size, video.host].filter(Boolean).join(" · ");
+
+    const button = item.querySelector("button");
+    button.setAttribute("aria-label", "下载 " + video.title);
+    const group = item.querySelector(".web-quality");
+    if (qualities.length > 1) {
+      const commonFps = qualities.every(q => q.fps === qualities[0].fps) && qualities[0].fps;
+      if (commonFps) item.querySelector(".web-fps").textContent = commonFps + " 帧/秒";
+      const auto = group.querySelector("input");
+      auto.name = "web-quality-" + index;
+      const selected = webSelections.get(video.url);
+      for (const option of qualities) {
+        const label = document.createElement("label");
+        const input = document.createElement("input");
+        input.type = "radio";
+        input.name = auto.name;
+        input.value = option.key;
+        const text = document.createElement("span");
+        text.textContent = option.resolution + "p";
+        if (!commonFps && option.fps) {
+          const rate = document.createElement("small");
+          rate.textContent = option.fps + " 帧";
+          text.append(rate);
+        }
+        label.append(input, text);
+        group.querySelector(".web-options").append(label);
+        if (selected === option.key) input.checked = true;
+      }
+      group.addEventListener("change", event => webSelections.set(video.url, event.target.value));
+    } else {
+      group.remove();
+      if (result.videos.length > 1) {
+        item.className = "compact";
+        button.className = "outline";
+        button.textContent = "下载";
+      }
+    }
+    button.addEventListener("click", () => submitWebVideo(result, video.url, item.querySelector("input:checked")?.value));
+    return item;
+  }
+
   function renderWebVideos(result) {
     const videos = result.videos || [];
     if (!videos.length) {
@@ -127,40 +182,8 @@
     const signature = JSON.stringify([result.tabId, result.pageUrl, videos]);
     if (signature === webSignature) return;
     webSignature = signature;
-    $("web-count").textContent = `${videos.length} 项`;
-    $("web-list").replaceChildren(...videos.map(video => {
-      const item = document.createElement("li");
-      const text = document.createElement("div");
-      const title = document.createElement("p");
-      title.className = "web-name";
-      title.textContent = title.title = video.title;
-      const meta = document.createElement("p");
-      meta.className = "web-meta";
-      const format = video.format === "video" ? "视频" : video.format.toUpperCase();
-      const size = video.size ? (video.size / 1024 / 1024).toLocaleString("zh-CN", { maximumFractionDigits: 1 }) + " MB" : "";
-      const type = video.hls?.kind;
-      const auxiliary = type === "audio" || type === "subtitles";
-      let quality = video.resolution || video.hls?.fps ? media.qualityLabel(video.resolution, video.hls?.fps) : "";
-      if (type === "master") {
-        const variants = video.hls.qualities.join(" / ");
-        quality = ["自适应主清单", variants].filter(Boolean).join(" · ");
-      } else if (auxiliary) {
-        quality = type === "audio" ? "独立音轨" : "字幕轨道";
-      } else if (video.format === "hls" && !quality) {
-        quality = "画质未知";
-      }
-      meta.textContent = meta.title = [format, quality, size, video.host].filter(Boolean).join(" · ");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "outline";
-      button.textContent = "下载";
-      button.hidden = auxiliary;
-      button.setAttribute("aria-label", "下载 " + video.title);
-      button.addEventListener("click", () => submitWebVideo(result, video.url));
-      text.append(title, meta);
-      item.append(text, button);
-      return item;
-    }));
+    $("web-count").textContent = videos.length + " 个";
+    $("web-list").replaceChildren(...videos.map((video, index) => webItem(result, video, index)));
   }
 
   function updateButtons() {
@@ -183,7 +206,7 @@
     $("select-all").disabled = !page?.author?.length;
     $("select-all").textContent = selection.size && selection.size === page?.author?.length ? "取消全选" : "全选";
     $("author-label").textContent = selection.size ? `下载 ${selection.size} 个作品` : "下载所选作品";
-    for (const button of $("web-list").querySelectorAll("button")) button.disabled = busy;
+    for (const control of $("web-list").querySelectorAll("button, input")) control.disabled = busy;
   }
 
   async function readSpecialized(tabId, platform, message) {
@@ -304,13 +327,13 @@
     await updateQueue();
   }
 
-  async function submitWebVideo({ tabId, pageUrl }, url) {
+  async function submitWebVideo({ tabId, pageUrl }, url, quality) {
     if (busy) return;
     busy = true;
     updateButtons();
     notify();
     try {
-      await submit({ type: "enqueue-web", tabId, pageUrl, url }, "web");
+      await submit({ type: "enqueue-web", tabId, pageUrl, url, quality }, "web");
     } catch (error) {
       notify(error.message || "下载请求失败，请重新播放视频。", true);
     } finally {

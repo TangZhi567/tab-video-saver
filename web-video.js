@@ -33,7 +33,10 @@ export async function refreshWebBadges(blocked) {
   const saved = await chrome.storage.session.get(null);
   await Promise.all(Object.keys(saved).filter(key => key.startsWith(cachePrefix)).map(key => {
     const tabId = Number(key.slice(cachePrefix.length));
-    return withTab(tabId, async () => showBadge(tabId, (await readSaved(tabId))?.videos.length));
+    return withTab(tabId, async () => {
+      const page = await readSaved(tabId);
+      await showBadge(tabId, page?.count ?? page?.videos.length);
+    });
   }));
 }
 
@@ -96,6 +99,14 @@ export async function readWebVideos(tabId, rescan = false, includeQuality = fals
   const pageUrl = media.webUrl(tab.url);
   const videos = saved?.pageUrl === pageUrl ? saved.videos : [];
   const items = includeQuality ? await describeHls(videos) : videos;
+  if (includeQuality && items.length !== (saved?.count ?? videos.length) && saved?.pageUrl === pageUrl) {
+    await withTab(tabId, async () => {
+      const latest = await readSaved(tabId);
+      if (latest?.pageUrl !== pageUrl || JSON.stringify(latest.videos) !== JSON.stringify(videos)) return;
+      await chrome.storage.session.set({ [media.webStorageKey(tabId)]: { ...latest, count: items.length } });
+      await showBadge(tabId, items.length);
+    });
+  }
   return {
     pageUrl,
     videos: items.map(item => ({ ...item, title: displayTitle(item, tab), host: new URL(item.url).hostname })),

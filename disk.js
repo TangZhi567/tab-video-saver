@@ -132,7 +132,7 @@ globalThis.DouyinDisk = (() => {
             fetching = true;
             const control = { signal: controller.signal, onWrite };
             if (hls) {
-              const error = await saveHls(url, writable, control);
+              const error = await saveHls(url, writable, { ...control, quality: job.webQuality });
               if (error) throw Object.assign(new Error(error), { downloadError: error });
             } else {
               await combineBiliTracks(url, job.audioUrls[job.attempt] || job.audioUrls[0], writable, control);

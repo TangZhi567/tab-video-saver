@@ -59,6 +59,7 @@ function normalise(file, settings, platform) {
     kind === "video" ? file.quality : "", media.isWorkId(file.id, platform) ? "" : urls[0]]);
   const job = { urls, audioUrls, platform, kind, stem, key, folderId: settings.folderId, attempt: 0, added: Date.now() };
   if (web) job.webFormat = file.webFormat;
+  if (web && file.quality) job.webQuality = file.quality;
   return job;
 }
 
@@ -354,7 +355,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       const page = await readWebVideos(message.tabId);
       const video = page && page.pageUrl === message.pageUrl ? page.videos.find(item => item.url === message.url) : null;
       if (!video) return { changed: true };
-      files = [{ kind: "video", urls: [video.url], title: video.title, author: video.host, webFormat: video.format }];
+      const quality = message.quality || undefined;
+      if (quality && (video.format !== "hls" || typeof quality !== "string" || !/^\d{1,5}:\d{1,3}$/.test(quality))) {
+        return { changed: true };
+      }
+      files = [{ kind: "video", urls: [video.url], title: video.title, author: video.host, webFormat: video.format, quality }];
     }
     const settings = await folders.settings(platform);
     const root = settings.folderId && await folders.folder(settings.folderId);

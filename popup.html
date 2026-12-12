@@ -73,6 +73,22 @@
     <section class="work web-videos" id="web-videos" aria-labelledby="web-videos-title" hidden>
       <h2 id="web-videos-title">检测到的视频 <span id="web-count"></span></h2>
       <ul id="web-list"></ul>
+      <template id="web-item">
+        <li>
+          <div>
+            <p class="web-name"></p>
+            <p class="web-meta"><span class="web-format"></span><span class="web-details"></span></p>
+          </div>
+          <div class="web-quality" role="radiogroup" aria-label="下载画质">
+            <div class="web-quality-heading">
+              <span>下载画质 <span class="web-fps"></span></span>
+              <label><input type="radio" value="" checked>自动</label>
+            </div>
+            <div class="web-options"></div>
+          </div>
+          <button type="button" class="primary"><span class="down-icon" aria-hidden="true"></span>下载视频</button>
+        </li>
+      </template>
     </section>
     <section class="work web-videos" id="youtube" aria-labelledby="youtube-title" hidden>
       <h2 id="youtube-title"></h2>
