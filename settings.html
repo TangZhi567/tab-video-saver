@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>视频下载设置</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="media.js"></script>
+  <script defer src="folders.js"></script>
+  <script defer src="settings.js"></script>
+</head>
+<body class="settings-page">
+  <main>
+    <div class="brand"><img src="icons/48.png" alt="" width="38" height="38"><h1>下载设置</h1></div>
+    <nav id="platform-tabs" class="tabs platform-tabs" aria-label="平台设置" hidden></nav>
+    <section class="work settings-card">
+      <div class="settings-heading">
+        <h2><label for="folder-path">下载位置</label></h2>
+        <span id="folder-status" class="folder-status" hidden></span>
+      </div>
+      <form id="path-form">
+        <div class="path-controls">
+          <textarea id="folder-path" rows="1" placeholder="尚未选择文件夹" aria-describedby="folder-hint" spellcheck="false" autocomplete="off" readonly></textarea>
+          <button type="button" class="outline" id="pick" disabled>选择文件夹</button>
+        </div>
+        <div class="folder-actions">
+          <p id="folder-hint">选择并授权文件夹后，下载会自动保存到这里。</p>
+          <button type="button" class="outline" id="grant" hidden>重新授权</button>
+          <button type="submit" class="outline" id="save-path" hidden>保存</button>
+        </div>
+      </form>
+    </section>
+    <section class="work settings-card" id="batch-settings" hidden>
+      <h2><label for="batch-quality">分P优先画质</label></h2>
+      <select id="batch-quality" aria-describedby="batch-quality-hint" disabled></select>
+      <p id="batch-quality-hint">逐 P 选择。达不到优先档时，自动向下找可用画质。</p>
+    </section>
+    <section class="work settings-card" id="naming-settings" aria-labelledby="naming-title">
+      <h2 id="naming-title">文件命名</h2>
+      <p id="naming-hint">勾选要使用的字段，用箭头调整顺序。</p>
+      <ul id="naming-fields" class="naming-fields" aria-describedby="naming-hint"></ul>
+      <div class="naming-preview">
+        <span id="preview-label">预览</span>
+        <output id="example" aria-labelledby="preview-label"></output>
+      </div>
+    </section>
+    <p class="feedback" id="settings-feedback" role="status"></p>
+    <a href="settings.html" id="back" hidden>返回下载设置</a>
+  </main>
+</body>
+</html>

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>视频下载</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="media.js"></script>
+  <script defer src="popup.js"></script>
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <img src="icons/48.png" alt="" width="38" height="38">
+      <h1 id="brand-title">视频下载</h1>
+    </div>
+    <div class="header-actions">
+      <button class="icon-button" id="refresh" type="button" title="刷新作品" aria-label="刷新作品">↻</button>
+      <button class="icon-button" id="settings" type="button" title="下载设置" aria-label="下载设置">⚙</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="attention" id="attention" aria-label="需要处理" hidden>
+      <h2 id="attention-title"></h2>
+      <p id="attention-file"></p>
+      <div class="secondary-actions" id="conflict-actions">
+        <button type="button" class="outline" data-resolution="overwrite">覆盖</button>
+        <button type="button" class="outline" data-resolution="cancel">取消</button>
+        <button type="button" class="outline" data-resolution="rename">自动重命名</button>
+      </div>
+      <button type="button" class="outline" id="authorize-folder" hidden>重新授权</button>
+    </section>
+    <nav class="tabs" aria-label="下载内容" hidden>
+      <button id="current-tab" type="button" aria-pressed="true">当前作品</button>
+      <button id="author-tab" type="button" aria-pressed="false">作者作品</button>
+    </nav>
+
+    <section id="current" aria-label="当前作品">
+      <div class="empty" id="empty">
+        <span class="empty-icon" aria-hidden="true">↓</span>
+        <h2 id="empty-title">正在识别作品</h2>
+        <p id="empty-text">正在读取当前标签页。</p>
+        <div id="site-actions" class="secondary-actions" hidden></div>
+      </div>
+      <div class="work" id="work" hidden>
+        <div class="summary">
+          <div class="cover" id="cover"><span aria-hidden="true">▶</span><img id="preview-image" alt="" referrerpolicy="origin" hidden></div>
+          <div class="work-copy">
+            <p id="work-type" class="work-type"></p>
+            <h2 id="work-title"></h2>
+            <p id="work-author" class="work-author" hidden></p>
+          </div>
+        </div>
+        <div class="download-options">
+          <div id="quality-wrap" class="quality" hidden>
+            <label for="quality">视频画质</label>
+            <select id="quality"></select>
+          </div>
+          <details id="gallery" hidden>
+            <summary>选择图集文件 <span id="gallery-count"></span></summary>
+            <div id="gallery-list" class="check-list"></div>
+          </details>
+          <button id="download" class="primary" type="button"><span class="down-icon" aria-hidden="true"></span><span id="download-label">下载视频</span></button>
+          <div class="secondary-actions" id="extra-actions">
+            <button id="download-cover" class="outline" type="button">保存封面</button>
+            <button id="download-audio" class="outline" type="button">保存原声</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="work web-videos" id="web-videos" aria-labelledby="web-videos-title" hidden>
+      <h2 id="web-videos-title">检测到的视频 <span id="web-count"></span></h2>
+      <ul id="web-list"></ul>
+    </section>
+    <section id="author" aria-label="作者作品" hidden>
+      <div class="author-top"><h2>已加载作品 <span id="author-count"></span></h2><button id="select-all" class="text-button" type="button">全选</button></div>
+      <p class="author-hint">想下载更多，先在作者主页向下滚动加载。</p>
+      <div id="author-list" class="check-list"></div>
+      <button id="download-author" class="primary" type="button" disabled><span class="down-icon" aria-hidden="true"></span><span id="author-label">下载所选作品</span></button>
+    </section>
+    <div id="parts-actions" hidden>
+      <button id="download-parts" class="outline" type="button" disabled>下载分P</button>
+      <button id="download-loaded" class="text-button" type="button" hidden>下载已读取的分P</button>
+    </div>
+    <p id="feedback" class="feedback" role="status" hidden></p>
+  </main>
+
+  <footer>
+    <div class="footer-details">
+      <span id="download-location">尚未设置下载文件夹</span>
+      <span id="queue-status" hidden></span>
+    </div>
+    <button id="open-downloads" class="text-button" type="button" title="查看 Chrome 下载记录">Chrome 下载 ↗</button>
+  </footer>
+</body>
+</html>

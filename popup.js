@@ -1,0 +1,450 @@
+(() => {
+  "use strict";
+
+  const media = globalThis.DouyinLocalMedia;
+  const $ = id => document.getElementById(id);
+  const tabs = document.querySelector(".tabs");
+  let page;
+  let mode = "current";
+  let waitingForMedia = false;
+  let busy = false;
+  let selection = new Set();
+  let currentSignature = "";
+  let attention;
+  let partial;
+  let webSignature = "";
+
+  const fingerprint = work => work?.id || work?.variants?.[0]?.urls?.[0] || "";
+  const fileKey = file => file.kind + ":" + file.number;
+  const chosenGallery = () => new Set([...$("gallery-list").querySelectorAll("input:checked")].map(input => input.value));
+  const show = (id, on) => { $(id).hidden = !on; };
+
+  function notify(message = "", error = false) {
+    const element = $("feedback");
+    element.textContent = message;
+    element.dataset.error = String(error);
+    element.hidden = !message;
+  }
+
+  function empty(title, message, siteButton = false) {
+    show("work", false);
+    show("empty", true);
+    $("empty-title").textContent = title;
+    $("empty-text").textContent = message;
+    show("site-actions", siteButton);
+  }
+
+  function view(next) {
+    mode = next;
+    show("current", mode === "current");
+    show("author", mode === "author");
+    show("web-videos", mode === "web");
+    $("current-tab").setAttribute("aria-pressed", String(mode === "current"));
+    $("author-tab").setAttribute("aria-pressed", String(mode === "author"));
+  }
+
+  function checkRow(key, text, checked) {
+    const row = document.createElement("label");
+    row.className = "check-row";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = key;
+    input.checked = checked;
+    const label = document.createElement("span");
+    label.textContent = text;
+    label.title = text;
+    row.append(input, label);
+    return row;
+  }
+
+  function renderCurrent(work) {
+    if (!work) {
+      currentSignature = "";
+      empty("等待作品加载", "请打开视频或图文，等播放画面出现后再试。");
+      return;
+    }
+    show("empty", false);
+    show("work", true);
+    const same = fingerprint(work) === currentSignature;
+    currentSignature = fingerprint(work);
+    const image = $("preview-image");
+    const preview = media.mediaUrl(work.cover[0] || work.album[0]?.still[0], page.platform);
+    if (preview && image.getAttribute("src") !== preview) {
+      image.hidden = true;
+      image.src = preview;
+    } else if (!preview) {
+      image.hidden = true;
+      image.removeAttribute("src");
+    }
+    $("work-type").textContent = work.album.length ? `图文 · ${work.album.length} 张` : work.variants.length ? "视频" : "作品";
+    $("work-title").textContent = work.title;
+    $("work-title").title = work.title;
+    $("work-author").textContent = work.author;
+    show("work-author", Boolean(work.author));
+    const quality = $("quality");
+    const qualityLabel = same ? quality.selectedOptions[0]?.textContent : "";
+    quality.replaceChildren(...work.variants.map((variant, index) => new Option(variant.label, index)));
+    if (qualityLabel) {
+      const option = [...quality.options].find(item => item.textContent === qualityLabel);
+      if (option) option.selected = true;
+    }
+    show("quality-wrap", work.variants.length > 0);
+    quality.disabled = work.variants.length === 1;
+    const files = media.primary(work);
+    const checked = same ? chosenGallery() : null;
+    $("gallery-list").replaceChildren(...work.album.length ? files.map(file =>
+      checkRow(fileKey(file), `${file.kind === "motion" ? "实况" : "图片"} ${String(file.number).padStart(2, "0")}`,
+        checked ? checked.has(fileKey(file)) : true)) : []);
+    if (!same) $("gallery").open = false;
+    show("gallery", work.album.length > 0);
+    show("download", files.length > 0);
+    show("download-cover", work.cover.length > 0);
+    show("download-audio", work.audio.length > 0);
+    show("extra-actions", work.cover.length > 0 || work.audio.length > 0);
+    updateButtons();
+  }
+
+  function renderAuthor(works) {
+    selection = new Set(works.filter(work => selection.has(work.id)).map(work => work.id));
+    $("author-count").textContent = `${works.length} 项`;
+    $("author-list").replaceChildren(...works.map(work =>
+      checkRow(work.id, `${work.album.length ? "图文" : "视频"} · ${work.title}`, selection.has(work.id))));
+    updateButtons();
+  }
+
+  function renderWebVideos(result) {
+    const videos = result.videos || [];
+    if (!videos.length) {
+      webSignature = "";
+      view("current");
+      if (result.reload) empty("暂时无法读取网页", "刷新视频页面后再试。");
+      else empty("尚未识别到视频", "先在网页上播放视频，检测到的下载项会出现在这里。");
+      return;
+    }
+    view("web");
+    const signature = JSON.stringify([result.tabId, result.pageUrl, videos]);
+    if (signature === webSignature) return;
+    webSignature = signature;
+    $("web-count").textContent = `${videos.length} 项`;
+    $("web-list").replaceChildren(...videos.map(video => {
+      const item = document.createElement("li");
+      const text = document.createElement("div");
+      const title = document.createElement("p");
+      title.className = "web-name";
+      title.textContent = title.title = video.title;
+      const meta = document.createElement("p");
+      meta.className = "web-meta";
+      const format = video.format === "video" ? "视频" : video.format.toUpperCase();
+      const size = video.size ? (video.size / 1024 / 1024).toLocaleString("zh-CN", { maximumFractionDigits: 1 }) + " MB" : "";
+      meta.textContent = meta.title = [format, video.resolution ? video.resolution + "p" : "", size, video.host].filter(Boolean).join(" · ");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "outline";
+      button.textContent = "下载";
+      button.setAttribute("aria-label", "下载 " + video.title);
+      button.addEventListener("click", () => submitWebVideo(result, video.url));
+      text.append(title, meta);
+      item.append(text, button);
+      return item;
+    }));
+  }
+
+  function updateButtons() {
+    const work = page?.current;
+    const count = chosenGallery().size;
+    $("gallery-count").textContent = `已选 ${count}`;
+    $("download-label").textContent = work?.album.length ? `下载图集（${count} 项）` : "下载视频";
+    $("download").disabled = busy || (Boolean(work?.album.length) && count === 0);
+    $("download-cover").disabled = $("download-audio").disabled = busy;
+    $("download-author").disabled = busy || !selection.size;
+    const config = media.platforms[page?.platform];
+    const partCount = config?.supportsParts && page.parts?.count;
+    $("download-audio").textContent = config?.audioLabel || "保存音频";
+    show("parts-actions", Boolean(partCount));
+    $("download-parts").disabled = busy || !partCount;
+    $("download-parts").textContent = partCount ? `下载分P（${partCount} P）` : "下载分P";
+    $("download-loaded").disabled = busy || !partial?.works.length;
+    $("download-loaded").hidden = !partial?.works.length;
+    $("select-all").disabled = !page?.author?.length;
+    $("select-all").textContent = selection.size && selection.size === page?.author?.length ? "取消全选" : "全选";
+    $("author-label").textContent = selection.size ? `下载 ${selection.size} 个作品` : "下载所选作品";
+    for (const button of $("web-list").querySelectorAll("button")) button.disabled = busy;
+  }
+
+  async function read(message = { type: "read-page" }, rescan = true) {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const platform = media.platformForUrl(tab?.url);
+    if (!tab?.id || !platform) return { outside: true };
+    try {
+      if (platform === "web") {
+        const result = await chrome.runtime.sendMessage({ type: "read-web", tabId: tab.id, rescan });
+        return result ? { ...result, tabId: tab.id, platform } : { reload: true, platform };
+      }
+      const result = await chrome.tabs.sendMessage(tab.id, message);
+      return result ? { ...result, platform } : { reload: true, platform };
+    } catch {
+      return { reload: true, platform };
+    }
+  }
+
+  async function openSettings(platform = page?.platform) {
+    if (!platform) {
+      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      platform = media.platformForUrl(tab?.url);
+    }
+    if (!platform || platform === media.defaultPlatform) return chrome.runtime.openOptionsPage();
+    return chrome.tabs.create({ url: chrome.runtime.getURL("settings.html?" + new URLSearchParams({ platform })) });
+  }
+
+  function display(result, initial = false) {
+    if (page?.platform !== result.platform || page?.parts?.id !== result.parts?.id) partial = null;
+    page = result;
+    const config = media.platforms[result.platform];
+    const name = config?.name;
+    $("brand-title").textContent = name ? name + "下载" : "视频下载";
+    waitingForMedia = false;
+    tabs.hidden = !page.profile;
+    if (result.platform === "web") {
+      renderWebVideos(result);
+      updateButtons();
+      return;
+    }
+    if (result.outside || result.reload) {
+      view("current");
+      if (result.outside) empty("先打开支持的视频网站", "打开视频后，再点工具栏里的扩展图标。", true);
+      else empty("请刷新" + name + "页面", "刷新后，扩展就能读取当前页面。");
+      updateButtons();
+      return;
+    }
+    if (initial || !page.profile || mode === "author" && page.current && !page.author.length) {
+      view(page.profile && !page.current ? "author" : "current");
+    }
+    waitingForMedia = (!page.current || config?.waitForVideo && !page.current.variants.length) &&
+      (!page.profile || !page.author.length);
+    renderCurrent(page.current);
+    renderAuthor(page.author);
+  }
+
+  async function refresh(initial = false, rescan = true) {
+    $("refresh").disabled = true;
+    try {
+      display(await read(undefined, rescan), initial);
+    } catch {
+      empty("暂时无法读取页面", "请刷新视频页面后重试。");
+    } finally {
+      $("refresh").disabled = false;
+    }
+  }
+
+  function bindFiles(work, files, quality = "", partGroup) {
+    return files.map(file => ({ ...file, id: work.id, title: work.title, author: work.author, quality, partGroup }));
+  }
+
+  async function submit(message, platform, skippedQuality = 0) {
+    const result = await chrome.runtime.sendMessage(message);
+    if (!result) throw new Error("无法提交下载，请重试。");
+    if (result.changed) throw new Error("视频来源已变化，请重新选择。");
+    if (result.needsFolder) {
+      notify("请先在下载设置中选择并授权文件夹。", true);
+      await openSettings(platform);
+      return;
+    }
+    if (result.added) {
+      const submitted = result.added === result.requested ? `已提交 ${result.added} 个文件` :
+        `已提交 ${result.added} / ${result.requested} 个文件，其余可能已在队列中或超过队列容量。`;
+      notify(submitted + (skippedQuality ? `。已跳过 ${skippedQuality} 个无合适画质的作品。` : ""));
+    } else notify("文件已在队列中，或当前没有可用地址。", true);
+    await updateQueue();
+  }
+
+  async function submitWebVideo({ tabId, pageUrl }, url) {
+    if (busy) return;
+    busy = true;
+    updateButtons();
+    notify();
+    try {
+      await submit({ type: "enqueue-web", tabId, pageUrl, url }, "web");
+    } catch (error) {
+      notify(error.message || "下载请求失败，请重新播放视频。", true);
+    } finally {
+      busy = false;
+      updateButtons();
+    }
+  }
+
+  async function enqueue(which) {
+    if (busy) return;
+    busy = true;
+    updateButtons();
+    notify();
+    try {
+      const original = page;
+      const label = $("quality").selectedOptions[0]?.textContent;
+      const gallery = chosenGallery();
+      const ids = new Set(selection);
+      const latest = await read();
+      if (latest.platform !== original.platform) {
+        display(latest);
+        throw new Error("页面已切换，请重新选择作品。");
+      }
+      let files = [];
+      let skippedQuality = 0;
+      if (which === "parts" || which === "loaded") {
+        if (!latest.parts || latest.parts.id !== original.parts?.id) {
+          display(latest);
+          throw new Error("页面中的分P已变化，请重新选择。");
+        }
+        notify("正在读取分P，请稍候…");
+        const settings = await chrome.runtime.sendMessage({ type: "status", platform: latest.platform });
+        if (!settings) throw new Error("无法读取优先画质设置，请重试。");
+        const response = await read({ type: "read-parts", id: latest.parts.id, preferred: settings.batchQuality });
+        const result = response.partsResult;
+        if (!result || response.platform !== latest.platform) throw new Error("暂时无法读取分P，请刷新作品后重试。");
+        skippedQuality = result.skippedQuality || 0;
+        if (!result.complete && which === "parts") {
+          partial = result;
+          const amount = `${result.available}${result.count > result.available ? " / " + result.count : ""}`;
+          if (skippedQuality && !result.works.length) throw new Error("已读取的作品没有符合偏好的画质。");
+          notify(result.works.length ? `已找到 ${amount} P。可重试或先下载已读取的分P。` :
+            "暂时未读取到分P，请等播放器加载后重试。", true);
+          return;
+        }
+        partial = null;
+        const partGroup = { id: result.id, title: result.title };
+        files = result.works.flatMap(work => bindFiles(work, media.primary(work), work.variants[0]?.label, partGroup));
+      } else if (which === "author") {
+        if (!latest.profile || latest.profile !== original.profile) throw new Error("页面已切换，请重新选择作品。");
+        const works = latest.author?.filter(work => ids.has(work.id)) || [];
+        if (works.length !== ids.size) throw new Error("可下载的作品已变化，请重新选择。");
+        files = works.flatMap(work => bindFiles(work, media.primary(work)));
+      } else {
+        const work = latest.current;
+        if (!work || !fingerprint(work) || fingerprint(work) !== fingerprint(original.current)) {
+          display(latest);
+          throw new Error("作品已切换，请确认后再下载。");
+        }
+        if (which === "primary") {
+          const quality = work.variants.findIndex(item => item.label === label);
+          if (label && quality < 0) {
+            display(latest);
+            throw new Error("可用画质已变化，请再次选择。");
+          }
+          const selected = media.primary(work, quality).filter(file => !work.album.length || gallery.has(fileKey(file)));
+          files = bindFiles(work, selected, label);
+        } else {
+          files = bindFiles(work, [{ kind: which, number: 0, urls: work[which] }]);
+        }
+      }
+      if (!files.length) throw new Error(skippedQuality ? "这批作品没有符合偏好的画质。" : "请选择要保存的文件。");
+      await submit({ type: "enqueue", platform: latest.platform, files }, latest.platform, skippedQuality);
+    } catch (error) {
+      notify(error.message || "下载请求失败，请重新打开作品。", true);
+    } finally {
+      busy = false;
+      updateButtons();
+    }
+  }
+
+  async function updateQueue() {
+    try {
+      const queue = await chrome.runtime.sendMessage({ type: "status", platform: page?.platform });
+      if (!queue) return;
+      const parts = [
+        queue.active ? `下载中 ${queue.active}` : "",
+        queue.percent === null ? "" : `${queue.percent}%`,
+        queue.waiting ? `排队 ${queue.waiting}` : "",
+        queue.completed ? `完成 ${queue.completed}` : "",
+        queue.failed ? `失败 ${queue.failed}` : "",
+        queue.blocked > 1 ? `待处理 ${queue.blocked}` : "",
+      ].filter(Boolean);
+      const location = queue.folderPath || queue.folderName;
+      $("download-location").textContent = page?.outside ? "在设置中选择各平台的下载位置" :
+        location ? "保存至 " + location : "尚未设置下载文件夹";
+      $("queue-status").textContent = parts.join(" · ");
+      show("queue-status", parts.length > 0);
+      const mediaErrors = {
+        SOURCE_EXPIRED: "媒体地址已过期，请重新打开作品后下载。",
+        SOURCE_ENCRYPTED: "该 HLS 流已加密。",
+        SOURCE_LIVE: "该 HLS 流正在直播，仅支持保存点播视频。",
+        SOURCE_UNSUPPORTED: "该媒体流没有可保存的视频轨道，或格式无法转换。",
+      };
+      $("queue-status").title = mediaErrors[queue.lastError] ||
+        (queue.lastError?.startsWith("FILE_") ? "文件写入失败，请检查目录权限和可用空间。" :
+          queue.lastError ? "媒体地址暂时不可用，请打开作品重试。" : "");
+      attention = queue.attention;
+      show("attention", Boolean(attention));
+      if (attention) {
+        $("attention-title").textContent = attention.conflict ? "发现同名文件" : "下载文件夹需要授权";
+        $("attention-file").textContent = attention.conflict?.path || "授权后会继续此前提交的下载。";
+        show("conflict-actions", Boolean(attention.conflict));
+        show("authorize-folder", !attention.conflict);
+        document.querySelector('[data-resolution="overwrite"]').disabled = !attention.conflict?.canOverwrite;
+      }
+    } catch {
+      $("queue-status").textContent = "通过下载记录查看进度";
+      show("queue-status", true);
+    }
+  }
+
+  $("preview-image").addEventListener("load", () => show("preview-image", true));
+  $("preview-image").addEventListener("error", () => show("preview-image", false));
+  $("gallery-list").addEventListener("change", updateButtons);
+  $("author-list").addEventListener("change", event => {
+    const { value, checked } = event.target;
+    if (checked) selection.add(value);
+    else selection.delete(value);
+    updateButtons();
+  });
+  $("select-all").addEventListener("click", () => {
+    selection = new Set(selection.size === page.author.length ? [] : page.author.map(work => work.id));
+    renderAuthor(page.author);
+  });
+  $("refresh").addEventListener("click", () => { notify(); refresh(); });
+  $("settings").addEventListener("click", () => openSettings());
+  $("current-tab").addEventListener("click", () => { notify(); view("current"); });
+  $("author-tab").addEventListener("click", () => { notify(); view("author"); });
+  $("download").addEventListener("click", () => enqueue("primary"));
+  $("download-cover").addEventListener("click", () => enqueue("cover"));
+  $("download-audio").addEventListener("click", () => enqueue("audio"));
+  $("download-author").addEventListener("click", () => enqueue("author"));
+  $("download-parts").addEventListener("click", () => enqueue("parts"));
+  $("download-loaded").addEventListener("click", () => enqueue("loaded"));
+  $("conflict-actions").addEventListener("click", async event => {
+    const action = event.target.dataset.resolution;
+    if (action && attention) {
+      try {
+        await chrome.runtime.sendMessage({ type: "resolve-conflict", id: attention.id, action });
+      } catch {
+        notify("无法处理同名文件，请重试。", true);
+      }
+      await updateQueue();
+    }
+  });
+  $("authorize-folder").addEventListener("click", () => {
+    if (attention?.folderId) chrome.tabs.create({
+      url: chrome.runtime.getURL("settings.html?" + new URLSearchParams({ folder: attention.folderId, platform: attention.platform })),
+    });
+  });
+  for (const { name, site } of Object.values(media.platforms)) {
+    if (!site) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "outline";
+    button.textContent = "打开" + name;
+    button.addEventListener("click", () => chrome.tabs.create({ url: site }));
+    $("site-actions").append(button);
+  }
+  $("open-downloads").addEventListener("click", () => chrome.tabs.create({ url: "chrome://downloads/" }));
+
+  refresh(true);
+  updateQueue();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "session" && page?.platform === "web" && changes[media.webStorageKey(page.tabId)] && !$("refresh").disabled) {
+      void refresh(false, false);
+    }
+  });
+  setInterval(() => {
+    if (waitingForMedia && !busy && !$("refresh").disabled) refresh();
+  }, 1600);
+  setInterval(updateQueue, 1200);
+})();

@@ -1,0 +1,205 @@
+(() => {
+  const folders = globalThis.DouyinFolders;
+  const media = globalThis.DouyinLocalMedia;
+  const $ = id => document.getElementById(id);
+  const params = new URL(location.href).searchParams;
+  const requestedId = params.get("folder");
+  const platform = media.platformId(params.get("platform"));
+  const config = media.platforms[platform];
+  for (const [id, { name }] of Object.entries(media.platforms)) {
+    const link = document.createElement("a");
+    link.href = "settings.html?" + new URLSearchParams({ platform: id });
+    link.textContent = name;
+    if (id === platform) link.setAttribute("aria-current", "page");
+    $("platform-tabs").append(link);
+  }
+  $("platform-tabs").hidden = Boolean(requestedId);
+  $("back").href = "settings.html?" + new URLSearchParams({ platform });
+  const pathInput = $("folder-path");
+  const names = $("naming-fields");
+  const batchQuality = $("batch-quality");
+  batchQuality.replaceChildren(...media.batchQualities.map(value => new Option(
+    value === "best" ? "最高可用画质" : media.qualityLabel(...value.split(":").map(Number)), value,
+  )));
+  const fieldLabels = platform === "web" ? { author: "网站", title: "标题" } : media.namingFields;
+  const normalizeNaming = value => {
+    const fields = media.normalizeNaming(value).filter(field => Object.hasOwn(fieldLabels, field));
+    return fields.length ? fields : media.normalizeNaming();
+  };
+  let handle;
+  let folderId;
+  let savedPath = "";
+  let naming = normalizeNaming();
+
+  function feedback(message = "", error = false) {
+    $("settings-feedback").textContent = message;
+    $("settings-feedback").dataset.error = String(error);
+  }
+
+  function renderNaming(focusField, focusMove) {
+    const fields = [...naming, ...Object.keys(fieldLabels).filter(field => !naming.includes(field))];
+    let focus;
+    names.replaceChildren(...fields.map((field, index) => {
+      const checked = index < naming.length;
+      const label = fieldLabels[field];
+      const row = document.createElement("li");
+      row.dataset.selected = String(checked);
+      const choice = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = checked;
+      input.disabled = checked && naming.length === 1;
+      input.dataset.field = field;
+      choice.append(input, label);
+      row.append(choice);
+
+      const moves = document.createElement("div");
+      moves.className = "naming-order";
+      moves.hidden = !checked;
+      for (const [move, symbol, title] of [[-1, "↑", "上移"], [1, "↓", "下移"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "outline order-button";
+        button.dataset.move = move;
+        button.dataset.field = field;
+        button.textContent = symbol;
+        button.title = label + title;
+        button.setAttribute("aria-label", button.title);
+        button.disabled = index + move < 0 || index + move >= naming.length;
+        moves.append(button);
+        if (field === focusField && move === focusMove && !button.disabled) focus = button;
+      }
+      row.append(moves);
+      if (field === focusField && !focus) focus = input;
+      return row;
+    }));
+    $("example").textContent = media.filename({
+      title: "周末去看海", author: platform === "web" ? "example.com" : "小林", id: config.exampleWorkId, platform,
+    }, "video", 0, naming) + ".mp4";
+    focus?.focus();
+  }
+
+  async function saveNaming(fields, focusField, focusMove) {
+    naming = fields;
+    renderNaming(focusField, focusMove);
+    feedback();
+    try {
+      await folders.rename(fields, platform);
+    } catch {
+      if (naming !== fields) return;
+      naming = normalizeNaming((await folders.settings(platform).catch(() => ({}))).naming);
+      renderNaming(focusField);
+      feedback("命名设置保存失败，请重试。", true);
+    }
+  }
+
+  function updatePathActions() {
+    $("save-path").hidden = pathInput.readOnly || pathInput.value === savedPath;
+  }
+
+  async function refresh() {
+    const settings = await folders.settings(platform);
+    folderId = requestedId || settings.folderId;
+    handle = folderId && await folders.folder(folderId);
+    const granted = handle && await handle.queryPermission(folders.permission) === "granted";
+    savedPath = folderId === settings.folderId ? settings.path : "";
+    pathInput.value = savedPath;
+    pathInput.placeholder = handle?.name || "尚未选择文件夹";
+    pathInput.readOnly = !handle || Boolean(requestedId);
+    $("folder-status").hidden = !handle;
+    $("folder-status").textContent = granted ? "已授权" : "待授权";
+    $("folder-status").dataset.granted = String(Boolean(granted));
+    $("folder-hint").textContent = requestedId ? "此文件夹用于之前提交的下载。" :
+      handle ? "可在这里粘贴资源管理器中的完整路径。" : "选择并授权文件夹后，下载会自动保存到这里。";
+    $("pick").hidden = Boolean(requestedId);
+    $("pick").disabled = false;
+    $("pick").textContent = handle ? "更换文件夹" : "选择文件夹";
+    $("grant").hidden = !handle || Boolean(granted);
+    $("back").hidden = !requestedId;
+    $("naming-settings").hidden = Boolean(requestedId);
+    $("batch-settings").hidden = Boolean(requestedId) || !config.supportsParts;
+    batchQuality.value = settings.batchQuality;
+    batchQuality.disabled = false;
+    updatePathActions();
+    naming = normalizeNaming(settings.naming);
+    renderNaming();
+  }
+
+  async function authorized(id) {
+    const ok = await chrome.runtime.sendMessage({ type: "folder-authorized", folderId: id });
+    await refresh();
+    feedback(ok ? "已保存，可以返回视频页面继续下载。" : "文件夹已选择，请确认 Chrome 的访问权限。", !ok);
+  }
+
+  $("pick").addEventListener("click", async () => {
+    feedback();
+    try {
+      const chosen = await window.showDirectoryPicker({ id: platform + "-downloads", mode: "readwrite", startIn: "downloads" });
+      await authorized(await folders.select(chosen, platform));
+    } catch (error) {
+      if (error.name !== "AbortError") feedback("无法使用该文件夹，请选择一个可写入的普通文件夹。", true);
+    }
+  });
+
+  $("grant").addEventListener("click", async () => {
+    try {
+      if (await handle.requestPermission(folders.permission) === "granted") await authorized(folderId);
+      else feedback("请允许 Chrome 访问此文件夹。", true);
+    } catch {
+      feedback("授权失败，请重新选择文件夹。", true);
+    }
+  });
+
+  $("path-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    if (pathInput.readOnly || pathInput.value === savedPath) return;
+    const draft = pathInput.value;
+    try {
+      savedPath = await folders.setPath(folderId, draft, platform);
+      if (pathInput.value === draft) pathInput.value = savedPath;
+      updatePathActions();
+      feedback("路径已保存。");
+    } catch (error) {
+      feedback(error.message || "保存路径失败，请重试。", true);
+    }
+  });
+
+  pathInput.addEventListener("input", () => {
+    feedback();
+    updatePathActions();
+  });
+  pathInput.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    $("path-form").requestSubmit();
+  });
+
+  names.addEventListener("change", event => {
+    const { field } = event.target.dataset;
+    if (!field) return;
+    const fields = event.target.checked ? [...naming, field] : naming.filter(value => value !== field);
+    if (fields.length) void saveNaming(fields, field);
+  });
+
+  names.addEventListener("click", event => {
+    const { field, move } = event.target.dataset;
+    if (!move) return;
+    const index = naming.indexOf(field);
+    const next = index + Number(move);
+    if (index < 0 || next < 0 || next >= naming.length) return;
+    const fields = [...naming];
+    [fields[index], fields[next]] = [fields[next], fields[index]];
+    void saveNaming(fields, field, Number(move));
+  });
+
+  batchQuality.addEventListener("change", async () => {
+    try {
+      await folders.setBatchQuality(batchQuality.value, platform);
+      feedback("优先画质已保存。");
+    } catch {
+      feedback("优先画质保存失败，请重试。", true);
+    }
+  });
+
+  refresh().catch(() => feedback("无法读取下载设置，请刷新页面。", true));
+})();
